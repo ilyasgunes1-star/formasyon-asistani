@@ -2499,7 +2499,7 @@
                 if (!/^https?:\/\/.+/.test(u)) { box.textContent = 'Geçerli bir https:// adresi girin.'; box.className = 'p-2.5 rounded-xl border bg-rose-500/10 border-rose-500/35 text-rose-300 text-xs'; box.classList.remove('hidden'); return; }
                 btn.disabled = true; btn.textContent = 'Test ediliyor...';
                 try {
-                    const r1 = await fetchTimeout(`${u}/?symbol=AAPL&interval=1d&range=5d`, 8000);
+                    const r1 = await fetchTimeout(`${u}/?symbol=AAPL&interval=1d&range=1mo`, 8000);
                     const bars = parseYahooJson(await r1.json());
                     let sMsg = ' • Global Arama (/search): Güncel değil';
                     try {
