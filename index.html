@@ -148,7 +148,7 @@
             </div>
         </div>
 
-        <!-- 3. İKİNCİL ARAÇ ÇUBUĞU -->
+        <!-- 3. İKİNCİL ARAÇ ÇUBUĞU (FAVORİLER + PARAMETRELER) -->
         <div class="border-t border-borderc/60 bg-panel/60">
             <div class="max-w-[1920px] mx-auto px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div class="flex items-center gap-1.5 flex-wrap">
@@ -198,7 +198,7 @@
         </div>
     </header>
 
-    <!-- 4. ANA ÇALIŞMA ALANI (SOL %68 GRAFİKLER • SAĞ %32 RAPOR) -->
+    <!-- 4. ANA ÇALIŞMA ALANI -->
     <main class="max-w-[1920px] w-full mx-auto flex-1 grid grid-cols-1 lg:grid-cols-12 gap-3 p-3 sm:p-4">
 
         <!-- SOL: GRAFİKLER -->
@@ -324,7 +324,7 @@
                 </div>
             </div>
 
-            <!-- LİDER ENDEKS RÜZGARI KARTI (PAKET 2) -->
+            <!-- LİDER ENDEKS RÜZGARI KARTI -->
             <div class="bg-panel border border-borderc rounded-2xl p-3.5 shadow-lg">
                 <div class="flex items-center justify-between gap-2 mb-2.5">
                     <div class="flex items-center gap-1.5">
@@ -377,7 +377,7 @@
                     <div id="totalScoreBar" class="h-full bg-sky-400 rounded-full transition-all duration-300" style="width: 0%;"></div>
                 </div>
 
-                <!-- Paket 1 Kalkan Rozetleri (Kapanmamış Mum / Retest / Squeeze / R:R) -->
+                <!-- Kalkan Rozetleri -->
                 <div id="shieldBadgesRow" class="mt-2.5 flex flex-wrap items-center gap-1.5"></div>
 
                 <div id="verdictNoticeBox" class="mt-2 p-2.5 rounded-xl border bg-card border-borderc text-xs text-slate-300 leading-snug">
@@ -514,7 +514,7 @@
                 <div id="planGuardNotice" class="hidden mt-2 p-2 rounded-xl border text-[11px] leading-snug"></div>
             </div>
 
-            <!-- 5. 300 BARLIK MİNİ BACKTEST KARNESİ (PAKET 2) -->
+            <!-- 5. 300 BARLIK MİNİ BACKTEST KARNESİ -->
             <div class="bg-panel border border-borderc rounded-2xl p-3.5 shadow-lg">
                 <div class="flex items-center justify-between gap-2 mb-2.5">
                     <div class="flex items-center gap-1.5">
@@ -621,7 +621,7 @@
             </div>
             <div class="p-4 border-b border-borderc bg-appbg/60 space-y-2.5">
                 <input id="glossarySearchInput" type="text"
-                    placeholder="Kavram ara (örn: ATR Stop, Retest, Squeeze, Kapanmamış Mum, Gövde İhlali, MTF...)"
+                    placeholder="Kavram ara (örn: ATR Stop, Retest, Squeeze, Kapanmamış Mum, Endeks Rüzgarı, Backtest...)"
                     class="w-full bg-panel border border-borderc rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none focus:border-sky-400">
                 <div id="glossaryCatTabs" class="flex items-center gap-1.5 flex-wrap"></div>
             </div>
@@ -675,13 +675,235 @@
             const STORAGE_BINANCE_CAT_KEY = 'fta_binance_usdt_cat_v1';
             const BINANCE_CAT_TTL = 24 * 60 * 60 * 1000;
             const MTF_CACHE_TTL = 15 * 60 * 1000;
-            const REFRESH_MS_CRYPTO = 10000; // Binance: 10 sn
-            const REFRESH_MS_YAHOO = 30000;  // Yahoo / Worker: 30 sn
+            const REFRESH_MS_CRYPTO = 10000;
+            const REFRESH_MS_YAHOO = 30000;
             const TF_SECONDS = { '15m': 900, '1h': 3600, '4h': 14400, '1d': 86400, '1w': 604800 };
             const mtfCache = new Map();
             const benchCache = new Map();
             const $ = id => document.getElementById(id);
-// ... existing code ... -->
+
+            const WORKER_CODE = `export default {
+  async fetch(request) {
+    const cors = {
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "GET, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type"
+    };
+    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+    const url = new URL(request.url);
+    const hosts = ["query1.finance.yahoo.com", "query2.finance.yahoo.com"];
+
+    if (url.pathname === "/search") {
+      const q = (url.searchParams.get("q") || "").trim();
+      if (!q) return new Response(JSON.stringify({ quotes: [] }), { headers: { ...cors, "Content-Type": "application/json" } });
+      for (const h of hosts) {
+        try {
+          const r = await fetch(\`https://\${h}/v1/finance/search?q=\${encodeURIComponent(q)}&quotesCount=14&newsCount=0&enableFuzzyQuery=true\`, {
+            headers: { "User-Agent": "Mozilla/5.0", "Accept": "application/json" }
+          });
+          if (r.ok) return new Response(await r.text(), { headers: { ...cors, "Content-Type": "application/json", "Cache-Control": "public, max-age=300" } });
+        } catch (e) {}
+      }
+      return new Response(JSON.stringify({ quotes: [] }), { status: 502, headers: { ...cors, "Content-Type": "application/json" } });
+    }
+
+    const sym = (url.searchParams.get("symbol") || "").trim();
+    const interval = url.searchParams.get("interval") || "1d";
+    const range = url.searchParams.get("range") || "1y";
+    if (!sym) return new Response(JSON.stringify({ error: "symbol gerekli" }), { status: 400, headers: { ...cors, "Content-Type": "application/json" } });
+
+    for (const h of hosts) {
+      try {
+        const r = await fetch(\`https://\${h}/v8/finance/chart/\${encodeURIComponent(sym)}?interval=\${encodeURIComponent(interval)}&range=\${encodeURIComponent(range)}\`, {
+          headers: { "User-Agent": "Mozilla/5.0", "Accept": "application/json" }
+        });
+        if (r.ok) return new Response(await r.text(), { headers: { ...cors, "Content-Type": "application/json", "Cache-Control": "public, max-age=20" } });
+      } catch (e) {}
+    }
+    return new Response(JSON.stringify({ error: "Yahoo Finance erisilemedi" }), { status: 502, headers: { ...cors, "Content-Type": "application/json" } });
+  }
+};`;
+
+            // =====================================================================
+            // 1. KATMAN: POPÜLER YEREL SEMBOL SÖZLÜĞÜ (0 ms)
+            // =====================================================================
+            const LOCAL_SYMBOLS = [
+                { symbol: 'THYAO.IS', name: 'Türk Hava Yolları', exch: 'BIST', cat: 'BIST', kw: 'thy turk hava yollari havacilik' },
+                { symbol: 'ASELS.IS', name: 'Aselsan Elektronik', exch: 'BIST', cat: 'BIST', kw: 'aselsan savunma' },
+                { symbol: 'TUPRS.IS', name: 'Tüpraş Petrol Rafinerileri', exch: 'BIST', cat: 'BIST', kw: 'tupras rafineri enerji' },
+                { symbol: 'GARAN.IS', name: 'Garanti BBVA', exch: 'BIST', cat: 'BIST', kw: 'garanti banka' },
+                { symbol: 'AKBNK.IS', name: 'Akbank', exch: 'BIST', cat: 'BIST', kw: 'akbank banka' },
+                { symbol: 'ISCTR.IS', name: 'İş Bankası (C)', exch: 'BIST', cat: 'BIST', kw: 'is bankasi isctr banka' },
+                { symbol: 'YKBNK.IS', name: 'Yapı Kredi Bankası', exch: 'BIST', cat: 'BIST', kw: 'yapi kredi banka' },
+                { symbol: 'KCHOL.IS', name: 'Koç Holding', exch: 'BIST', cat: 'BIST', kw: 'koc holding' },
+                { symbol: 'SAHOL.IS', name: 'Sabancı Holding', exch: 'BIST', cat: 'BIST', kw: 'sabanci holding' },
+                { symbol: 'SISE.IS', name: 'Şişecam', exch: 'BIST', cat: 'BIST', kw: 'sisecam cam' },
+                { symbol: 'EREGL.IS', name: 'Erdemir Ereğli Demir Çelik', exch: 'BIST', cat: 'BIST', kw: 'erdemir eregli demir celik' },
+                { symbol: 'BIMAS.IS', name: 'BİM Birleşik Mağazalar', exch: 'BIST', cat: 'BIST', kw: 'bim market perakende' },
+                { symbol: 'FROTO.IS', name: 'Ford Otosan', exch: 'BIST', cat: 'BIST', kw: 'ford otosan otomotiv' },
+                { symbol: 'TOASO.IS', name: 'Tofaş Oto Fabrikaları', exch: 'BIST', cat: 'BIST', kw: 'tofas otomotiv' },
+                { symbol: 'TCELL.IS', name: 'Turkcell İletişim', exch: 'BIST', cat: 'BIST', kw: 'turkcell telekom' },
+                { symbol: 'TTKOM.IS', name: 'Türk Telekom', exch: 'BIST', cat: 'BIST', kw: 'turk telekom' },
+                { symbol: 'PGSUS.IS', name: 'Pegasus Hava Taşımacılığı', exch: 'BIST', cat: 'BIST', kw: 'pegasus havacilik' },
+                { symbol: 'MGROS.IS', name: 'Migros Ticaret', exch: 'BIST', cat: 'BIST', kw: 'migros market' },
+                { symbol: 'SASA.IS', name: 'SASA Polyester', exch: 'BIST', cat: 'BIST', kw: 'sasa polyester' },
+                { symbol: 'HEKTS.IS', name: 'Hektaş Ticaret', exch: 'BIST', cat: 'BIST', kw: 'hektas tarim' },
+                { symbol: 'ASTOR.IS', name: 'Astor Enerji', exch: 'BIST', cat: 'BIST', kw: 'astor enerji' },
+                { symbol: 'KONTR.IS', name: 'Kontrolmatik Teknoloji', exch: 'BIST', cat: 'BIST', kw: 'kontrolmatik enerji' },
+                { symbol: 'MIATK.IS', name: 'MİA Teknoloji', exch: 'BIST', cat: 'BIST', kw: 'mia teknoloji yazilim' },
+                { symbol: 'XU100.IS', name: 'BIST 100 Endeksi', exch: 'BIST', cat: 'Endeks', kw: 'bist100 borsa istanbul endeks' },
+                { symbol: 'NVDA', name: 'NVIDIA Corporation', exch: 'NASDAQ', cat: 'ABD', kw: 'nvidia ekran karti yapay zeka ai gpu' },
+                { symbol: 'AAPL', name: 'Apple Inc.', exch: 'NASDAQ', cat: 'ABD', kw: 'apple iphone mac' },
+                { symbol: 'MSFT', name: 'Microsoft Corporation', exch: 'NASDAQ', cat: 'ABD', kw: 'microsoft windows azure' },
+                { symbol: 'TSLA', name: 'Tesla, Inc.', exch: 'NASDAQ', cat: 'ABD', kw: 'tesla elon musk elektrikli arac' },
+                { symbol: 'AMZN', name: 'Amazon.com, Inc.', exch: 'NASDAQ', cat: 'ABD', kw: 'amazon aws' },
+                { symbol: 'GOOGL', name: 'Alphabet Inc. (Google)', exch: 'NASDAQ', cat: 'ABD', kw: 'google alphabet youtube' },
+                { symbol: 'META', name: 'Meta Platforms, Inc.', exch: 'NASDAQ', cat: 'ABD', kw: 'meta facebook instagram' },
+                { symbol: 'AMD', name: 'Advanced Micro Devices', exch: 'NASDAQ', cat: 'ABD', kw: 'amd islemci cip' },
+                { symbol: 'PLTR', name: 'Palantir Technologies', exch: 'NYSE', cat: 'ABD', kw: 'palantir ai veri' },
+                { symbol: 'NFLX', name: 'Netflix, Inc.', exch: 'NASDAQ', cat: 'ABD', kw: 'netflix dizi film' },
+                { symbol: 'ASML', name: 'ASML Holding N.V.', exch: 'NASDAQ', cat: 'ABD', kw: 'asml yari iletken cip' },
+                { symbol: 'SPY', name: 'SPDR S&P 500 ETF', exch: 'NYSE', cat: 'ETF', kw: 'sp500 s&p 500 abd endeks' },
+                { symbol: 'QQQ', name: 'Invesco QQQ (Nasdaq 100)', exch: 'NASDAQ', cat: 'ETF', kw: 'nasdaq 100 teknoloji etf' },
+                { symbol: 'GLD', name: 'SPDR Gold Shares (Altın ETF)', exch: 'NYSE', cat: 'Emtia', kw: 'altin gold ons xau' },
+                { symbol: 'GC=F', name: 'Altın Vadeli (Gold Futures)', exch: 'COMEX', cat: 'Emtia', kw: 'altin gold ons xauusd' },
+                { symbol: 'SI=F', name: 'Gümüş Vadeli (Silver Futures)', exch: 'COMEX', cat: 'Emtia', kw: 'gumus silver xagusd' },
+                { symbol: 'CL=F', name: 'Ham Petrol (WTI Crude)', exch: 'NYMEX', cat: 'Emtia', kw: 'petrol oil brent wti' },
+                { symbol: 'TRY=X', name: 'Dolar / Türk Lirası (USD/TRY)', exch: 'FOREX', cat: 'Döviz', kw: 'dolar usd try kur' },
+                { symbol: 'EURTRY=X', name: 'Euro / Türk Lirası (EUR/TRY)', exch: 'FOREX', cat: 'Döviz', kw: 'euro eur try kur' },
+                { symbol: 'BTCUSDT', name: 'Bitcoin / USDT', exch: 'Binance', cat: 'Kripto', kw: 'bitcoin btc kripto' },
+                { symbol: 'ETHUSDT', name: 'Ethereum / USDT', exch: 'Binance', cat: 'Kripto', kw: 'ethereum eth kripto' },
+                { symbol: 'SOLUSDT', name: 'Solana / USDT', exch: 'Binance', cat: 'Kripto', kw: 'solana sol kripto' },
+                { symbol: 'XRPUSDT', name: 'Ripple / USDT', exch: 'Binance', cat: 'Kripto', kw: 'ripple xrp' },
+                { symbol: 'AVAXUSDT', name: 'Avalanche / USDT', exch: 'Binance', cat: 'Kripto', kw: 'avalanche avax' },
+                { symbol: 'THEUSDT', name: 'Thena / USDT', exch: 'Binance', cat: 'Kripto', kw: 'thena the' },
+            ];
+
+            // =====================================================================
+            // KAVRAM REHBERİ SÖZLÜĞÜ (5 KATEGORİ)
+            // =====================================================================
+            const GLOSSARY_CATS = ['Tümü', 'Grafik & Ölçek', 'Formasyonlar', 'Mum & Hacim', 'RSI & MTF', 'Karar & Skorlama'];
+            const CONCEPTS = {
+                log_lin: {
+                    title: 'Logaritmik (LOG) vs Lineer (LIN) Ölçek', category: 'Grafik & Ölçek',
+                    nedir: 'LOG ölçek fiyat eksenini eşit yüzdesel değişimlere göre, LIN ölçek ise eşit fiyat birimlerine göre böler.',
+                    neSoyler: 'Sert yükselmiş veya düşmüş grafiklerde LOG ölçek gerçek trend eğimini korur; yapay sıkışma yanılsamasını engeller.',
+                    nasil: '• Günlük (1D) ve Haftalık (1W) grafiklerde LOG kullanın.\n• Tüm trend çizgileri ve kırılım hesabı seçili ölçeğe göre dinamik çalışır.'
+                },
+                manual_4pt: {
+                    title: 'Manuel 4 Nokta Teyit Modu', category: 'Grafik & Ölçek',
+                    nedir: 'Grafik üzerinde 2 üst direnç tepesi (U1, U2) ve 2 alt destek dibi (L1, L2) seçerek kendi formasyonunuzu çizmenizi sağlar.',
+                    neSoyler: 'Kendi çizdiğiniz kanal veya üçgenin mum teyidi, RSI uyumu, MTF ve ATR işlem planını otomatik puanlar.',
+                    nasil: '• Önce soldan sağa 2 tepeye (U1 → U2), sonra 2 dibe (L1 → L2) tıklayın.'
+                },
+                pivot_sensitivity: {
+                    title: 'Pivot Hassasiyeti (3–10)', category: 'Grafik & Ölçek',
+                    nedir: 'Bir mumun tepe veya dip (pivot) sayılması için sağında ve solunda kaç mumdan daha yüksek/düşük olması gerektiğini belirler.',
+                    neSoyler: 'Düşük değer (3–4) kısa vadeli küçük sıkışmaları, yüksek değer (7–10) büyük ana formasyonları yakalar.',
+                    nasil: '• Varsayılan 5 dengeli çalışır.\n• "Formasyon Yok" görüyorsanız 3–4 veya 6–7 deneyebilirsiniz.'
+                },
+                body_wick_breach: {
+                    title: 'Gövde İhlali & Fitil Toleransı + Apex Koruması', category: 'Formasyonlar',
+                    nedir: 'U1–U2 ve L1–L2 dahil kırılım öncesi tüm mumlarda gövde kapanışlarının trend çizgisini kesmesini tamamen yasaklar; yalnızca küçük fitil taşmalarına (%4.5 yükseklik, en fazla 2 fitil) izin verir.',
+                    neSoyler: 'Mumların içinden geçen hayali çizgileri ve kesişim noktasını (Apex) aşmış süresi dolmuş üçgenleri eler.',
+                    nasil: '• Kartta İhlal: G0/F1 görünüyorsa 0 gövde ihlali, 1 küçük fitil taşması vardır.'
+                },
+                vol_squeeze: {
+                    title: 'Volatilite Sıkışması (BB / ATR Squeeze)', category: 'Formasyonlar',
+                    nedir: 'Bollinger Bant genişliğinin ve ATR(14) volatilitesinin son 50 barlık tarihsel dağılım içindeki daralma yüzdeliğini ölçer.',
+                    neSoyler: 'Enerjisi gerçekten sıkışmış (düşük volatiliteli) formasyonlar kırıldığında çok daha güçlü ve hedefe giden hareketler üretir.',
+                    nasil: '• ⚡ Squeeze rozeti (%35 altı daralma) formasyon kalitesine ekstra güç katar.'
+                },
+                retest_confirm: {
+                    title: 'Kırılım + Retest (Onay) Tespiti', category: 'Formasyonlar',
+                    nedir: 'Fiyatın kırılımdan 2–6 bar sonra kırılan direnç/destek çizgisine geri dönüp çizgi üzerinde tutunmasını kontrol eder.',
+                    neSoyler: 'İlk kırılımdaki stop avından kaçınmak isteyen kurumsal traderların en yüksek isabetli giriş modelidir.',
+                    nasil: '• Grafikte "Retest ✓" etiketi ve skor kartında mavi rozet görünüyorsa kırılım geri dönüşle onaylanmıştır.'
+                },
+                sym_triangle: {
+                    title: 'Simetrik Üçgen', category: 'Formasyonlar',
+                    nedir: 'Alçalan tepeler ve yükselen diplerle fiyatın daralan bir üçgen içine sıkışmasıdır.',
+                    neSoyler: 'Alıcı ve satıcı dengededir; yönü kırılım mumu ve hacim belirler.',
+                    nasil: '• Kırılım gelmeden yön tahmini yapmayın; hacimli kapanış ve RSI/MTF uyumu bekleyin.'
+                },
+                asc_triangle: {
+                    title: 'Yükselen Üçgen', category: 'Formasyonlar',
+                    nedir: 'Yatay bir direnç çizgisine karşı sürekli daha yüksek dipler oluşturan boğa eğilimli sıkışmadır.',
+                    neSoyler: 'Alıcıların her geri çekilmede daha yüksek fiyattan devreye girdiğini gösterir.',
+                    nasil: '• Yatay direncin üzerinde güçlü yeşil gövde ve yüksek hacimle kapanış arayın.'
+                },
+                desc_triangle: {
+                    title: 'Alçalan Üçgen', category: 'Formasyonlar',
+                    nedir: 'Yatay bir destek tabanına karşı giderek alçalan tepeler oluşturan ayı eğilimli sıkışmadır.',
+                    neSoyler: 'Satış baskısının her tepkide daha aşağıdan geldiğini gösterir.',
+                    nasil: '• Yatay desteğin altında hacimli kırmızı kapanış ayı teyididir.'
+                },
+                falling_wedge: {
+                    title: 'Alçalan Takoz (Falling Wedge)', category: 'Formasyonlar',
+                    nedir: 'Hem direnç hem destek çizgisinin aşağı eğimli olduğu ancak aşağı doğru daralan boğa dönüş/devam formasyonudur.',
+                    neSoyler: 'Düşüş ivmesinin zayıfladığını ve yukarı kırılım potansiyelinin arttığını gösterir.',
+                    nasil: '• Üst direncin yukarı kırılması ve pozitif RSI uyumsuzluğu ile güçlü Long teyidi verir.'
+                },
+                rising_wedge: {
+                    title: 'Yükselen Takoz (Rising Wedge)', category: 'Formasyonlar',
+                    nedir: 'İki çizginin de yukarı eğimli olup yukarı doğru daraldığı ayı eğilimli sıkışmadır.',
+                    neSoyler: 'Yükseliş momentumunun tükendiğini ve aşağı kırılım riskinin arttığını gösterir.',
+                    nasil: '• Alt desteğin aşağı kırılması ve negatif RSI uyumsuzluğu ile Short/kâr al sinyali üretir.'
+                },
+                horiz_channel: {
+                    title: 'Yatay Kanal / Dikdörtgen', category: 'Formasyonlar',
+                    nedir: 'Fiyatın birbirine paralel yatay destek ve direnç bantları arasında konsolide olmasıdır.',
+                    neSoyler: 'Birikim (akümülasyon) veya dağıtım (distribüsyon) bölgesini temsil eder.',
+                    nasil: '• Kanal dışına hacimli kapanış yönü belirler.'
+                },
+                volume_confirm: {
+                    title: 'Mum & Hacim Teyidi', category: 'Mum & Hacim',
+                    nedir: 'Kırılım veya çizgi teması anındaki mum gövdesinin gücü ile son 20 bar ortalamasına göre hacim katsayısını ölçer.',
+                    neSoyler: 'Hacimsiz kırılımlar sıklıkla sahte (fakeout) kalır; 1.3x–1.5x+ hacim kurumsal katılımı gösterir.',
+                    nasil: '• 1.5x üzeri hacimli Marubozu veya Yutan Mum en güçlü teyittir.'
+                },
+                live_candle_guard: {
+                    title: 'Kapanmamış Mum Koruması', category: 'Mum & Hacim',
+                    nedir: 'Canlı güncellenen en sağdaki mumun süresi henüz dolmadıysa kırılımı kesin sinyal yerine "Ön Sinyal" olarak işaretler.',
+                    neSoyler: 'Mum içi anlık sıçramalarda (fitil bırakıp geri dönecek hareketlerde) erken işleme girmenizi önler.',
+                    nasil: '• "⏳ Ön Sinyal (Mum Kapanmadı)" rozeti varken güven skoru en fazla 68 ile sınırlanır; kapanışı bekleyin.'
+                },
+                line_of_sight: {
+                    title: 'RSI Görüş Hattı (Line-of-Sight) Kuralı', category: 'RSI & MTF',
+                    nedir: 'RSI uyumsuzluğunda bağlanan iki tepe veya dip arasında, başka bir RSI veya fiyat mumunun bağlantı doğrusunu delmemesini zorunlu kılar.',
+                    neSoyler: 'Birbirinden kopuk veya araya başka dalgaların girdiği sahte uyumsuzlukları tamamen eler.',
+                    nasil: '• Uyumsuzluklar 5–50 bar dalga penceresi içinde ve yalnızca temiz görüş hattıyla onaylanır.'
+                },
+                mtf: {
+                    title: 'Üst Zaman Dilimi (MTF) Filtresi', category: 'RSI & MTF',
+                    nedir: 'İncelediğiniz grafiğin bir üst periyodundaki (örn. 1H → 4H, 1D → 1W) ana trendi kontrol eder.',
+                    neSoyler: 'Ana akıntıya karşı işlem açma riskini azaltır.',
+                    nasil: '• Üst periyot yönüyle uyumlu kırılım +12 puan, ters kırılım -18 puan alır.'
+                },
+                ema_50_200: {
+                    title: 'EMA 50 & EMA 200 Trend Çizgileri', category: 'RSI & MTF',
+                    nedir: '50 ve 200 periyotluk üssel hareketli ortalamalardır.',
+                    neSoyler: 'EMA50 > EMA200 boğa piyasası yapısını, EMA50 < EMA200 ayı piyasası yapısını temsil eder.',
+                    nasil: '• Fiyat her iki ortalamanın üzerindeyken Long kurulumların başarı oranı belirgin şekilde yükselir.'
+                },
+                mtf_wall: {
+                    title: 'MTF Direnç / Destek Duvarı Koruması', category: 'RSI & MTF',
+                    nedir: 'Üst zaman dilimindeki en yakın majör swing tepe ve dip seviyelerini grafiğe yatay duvar olarak çizer.',
+                    neSoyler: 'Kırılım hedefinize (TP1/TP2) giden yolda büyük bir üst periyot engeli olup olmadığını gösterir.',
+                    nasil: '• Hedefin önünde yakın bir MTF duvarı varsa uygulama hedefi otomatik olarak duvarın hemen önüne çeker.'
+                },
+                atr_stop: {
+                    title: 'Yapısal + ATR(14) Stop-Loss & Minimum R:R', category: 'Karar & Skorlama',
+                    nedir: 'Sabit %3 stop yerine formasyonun teknik olarak bozulduğu yapısal seviyeye 0.75 × ATR(14) volatilite tamponu ekler.',
+                    neSoyler: 'Hem 15m grafikte hem 1W grafikte varlığın kendi oynaklığına göre otomatik ölçeklenen profesyonel stop üretir.',
+                    nasil: '• Risk/Ödül oranı 1:1.5 altındaysa sistem uyarı verir ve yüksek güven skorunu kilitler.'
+                },
+                tp1_tp2: {
+                    title: 'Kademeli Hedefler: TP1 (%61.8) & TP2 (Ana Hedef)', category: 'Karar & Skorlama',
+                    nedir: 'TP1 formasyon yüksekliğinin %61.8 Fibonacci mesafesini, TP2 ise %100 ölçülmüş (Log/Lin) ana hedefi gösterir.',
+                    neSoyler: 'Tek hedefte beklemek yerine kademeli kâr alımıyla riski sıfırlama planı sunar.',
+                    nasil: '• Fiyat TP1\'e ulaştığında pozisyonun yarısını kapatıp Stop-Loss\'u giriş fiyatına (Breakeven) çekmek istikrarı artırır.'
+                },
                 confidence_score: {
                     title: 'Birleşik Güven Skoru (0–100)', category: 'Karar & Skorlama',
                     nedir: 'Formasyon kalitesi (%35), mum & hacim teyidi (%35), RSI uyumu (%30), MTF katsayısı (-18/+12) ve Lider Endeks Rüzgarının (-10/+5) toplamıdır.',
@@ -698,17 +920,358 @@
                     title: '300 Barlık Mini Backtest Karnesi', category: 'Karar & Skorlama',
                     nedir: 'Ekrandaki 300 barın geçmişinde aynı formasyon + Yapısal ATR Stop + kademeli TP1/TP2 kurallarının geleceği görmeden (sıfır lookahead) simüle edilmesidir.',
                     neSoyler: 'Algoritmanın bu spesifik hisse/coin ve zaman diliminde tarihsel olarak yüzde kaç başarı ve kaç R getiri ürettiğini rakamla gösterir.',
-                    nasil: '• TP2: Tam hedefe ulaşan işlem (+R).\n• TP1: %61.8 hedefe ulaşıp kalanı Breakeven kapanan güvenli kâr.\n• SL: Stop-Loss olan işlem (-1.0R).\n• Yüksek isabet ve pozitif Net R olan pariteleri önceliklendirin.'
-                },
-                live_candle_guard: {
-// ... existing code ... -->
+                    nasil: '• TP2: Tam hedefe ulaşan işlem (+R).\n• TP1: %61.8 hedefe ulaşıp kalanı Breakeven kapanan güvenli kâr.\n• SL: Stop-Loss olan işlem (-1.0R).'
+                }
+            };
+
+            // =====================================================================
+            // UYGULAMA DURUMU
+            // =====================================================================
+            const state = {
+                symbol: 'BTCUSDT',
+                timeframe: '1d',
+                sourceMode: 'auto',
+                activeSource: 'Binance',
+                scaleMode: localStorage.getItem(STORAGE_SCALE_KEY) || 'log',
+                mode: 'auto',
+                pivotN: 5,
+                rsiPeriod: 14,
+                workerUrl: (localStorage.getItem(STORAGE_WORKER_KEY) || '').trim(),
+                favorites: [],
+                binanceCatalog: [],
                 bars: [],
                 hasVolume: true,
                 mtfData: null,
                 benchData: null,
                 manualPoints: [],
                 analysis: null,
-// ... existing code ... -->
+                loadSeq: 0,
+                refreshTimer: null,
+                countdownTimer: null,
+                nextRefreshAt: 0,
+                isSilentRefreshing: false,
+                lastUpdatedTs: 0,
+                acItems: [],
+                acIndex: -1,
+                acDebounce: null,
+                acSeq: 0,
+                glossaryCat: 'Tümü',
+                // Charts
+                priceChart: null,
+                rsiChart: null,
+                candleSeries: null,
+                volSeries: null,
+                ema50Series: null,
+                ema200Series: null,
+                rsiSeries: null,
+                priceOverlays: [],
+                priceLines: [],
+                rsiOverlays: [],
+                isSyncingRange: false,
+            };
+
+            // =====================================================================
+            // YARDIMCI FONKSİYONLAR
+            // =====================================================================
+            function normTr(s) {
+                return (s || '').toLowerCase()
+                    .replace(/ı/g, 'i').replace(/İ/g, 'i')
+                    .replace(/ğ/g, 'g').replace(/ü/g, 'u')
+                    .replace(/ş/g, 's').replace(/ö/g, 'o').replace(/ç/g, 'c');
+            }
+
+            function fmtPrice(v) {
+                if (!Number.isFinite(v)) return '-';
+                const a = Math.abs(v);
+                if (a >= 1000) return v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+                if (a >= 1) return v.toFixed(2);
+                if (a >= 0.01) return v.toFixed(4);
+                return v.toFixed(6);
+            }
+
+            function fmtVol(v) {
+                if (!Number.isFinite(v) || v <= 0) return '-';
+                if (v >= 1e9) return (v / 1e9).toFixed(2) + 'B';
+                if (v >= 1e6) return (v / 1e6).toFixed(2) + 'M';
+                if (v >= 1e3) return (v / 1e3).toFixed(1) + 'K';
+                return v.toFixed(0);
+            }
+
+            function fmtDate(sec, intraday) {
+                if (!Number.isFinite(sec)) return '-';
+                const d = new Date(sec * 1000);
+                const dd = String(d.getDate()).padStart(2, '0');
+                const mm = String(d.getMonth() + 1).padStart(2, '0');
+                const yy = d.getFullYear();
+                if (!intraday) return `${dd}.${mm}.${yy}`;
+                const hh = String(d.getHours()).padStart(2, '0');
+                const mi = String(d.getMinutes()).padStart(2, '0');
+                return `${dd}.${mm} ${hh}:${mi}`;
+            }
+
+            function showToast(msg, tone) {
+                const box = $('toastBox');
+                if (!box) return;
+                box.textContent = msg;
+                box.className = `fixed bottom-5 right-4 z-50 px-4 py-2.5 rounded-xl shadow-2xl text-xs font-medium max-w-xs border ${
+                    tone === 'err' ? 'bg-rose-950/95 border-rose-500/50 text-rose-200' :
+                    tone === 'warn' ? 'bg-amber-950/95 border-amber-500/50 text-amber-200' :
+                    'bg-card border-sky-500/45 text-white'
+                }`;
+                box.classList.remove('hidden');
+                clearTimeout(showToast._t);
+                showToast._t = setTimeout(() => box.classList.add('hidden'), 3200);
+            }
+
+            function copyText(text) {
+                const ta = document.createElement('textarea');
+                ta.value = text;
+                ta.style.position = 'fixed';
+                ta.style.opacity = '0';
+                document.body.appendChild(ta);
+                ta.select();
+                try { document.execCommand('copy'); showToast('Panoya kopyalandı.'); } catch (e) { showToast('Kopyalama başarısız.', 'err'); }
+                document.body.removeChild(ta);
+            }
+
+            function isCrypto(sym) {
+                const s = (sym || '').toUpperCase().trim();
+                if (s.includes('.') || s.includes('=') || s.startsWith('^')) return false;
+                return /(USDT|USDC|BUSD|FDUSD|BTC|ETH|TRY)$/.test(s) && s.length >= 5;
+            }
+
+            function resolveSource(sym) {
+                if (state.sourceMode === 'binance') return 'binance';
+                if (state.sourceMode === 'yahoo') return 'yahoo';
+                return isCrypto(sym) ? 'binance' : 'yahoo';
+            }
+
+            function getUpperTf(tf) {
+                return { '15m': '1h', '1h': '4h', '4h': '1d', '1d': '1w', '1w': '1w' }[tf] || '1w';
+            }
+
+            // =====================================================================
+            // LIGHTWEIGHT CHARTS DİNAMİK YÜKLEYİCİ (UNPKG + JSDELIVR YEDEKLİ)
+            // =====================================================================
+            function loadLightweightChartsLib() {
+                if (window.LightweightCharts) return Promise.resolve(window.LightweightCharts);
+                const urls = [
+                    'https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js',
+                    'https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js'
+                ];
+                return new Promise((resolve, reject) => {
+                    let idx = 0;
+                    function tryNext() {
+                        if (window.LightweightCharts) return resolve(window.LightweightCharts);
+                        if (idx >= urls.length) return reject(new Error('Lightweight Charts kütüphanesi yüklenemedi.'));
+                        const sc = document.createElement('script');
+                        sc.src = urls[idx++];
+                        sc.async = true;
+                        sc.onload = () => window.LightweightCharts ? resolve(window.LightweightCharts) : tryNext();
+                        sc.onerror = () => tryNext();
+                        document.head.appendChild(sc);
+                    }
+                    tryNext();
+                });
+            }
+
+            // =====================================================================
+            // FAVORİLER YÖNETİMİ
+            // =====================================================================
+            function loadFavorites() {
+                try {
+                    const raw = localStorage.getItem(STORAGE_FAV_KEY);
+                    if (raw) {
+                        const arr = JSON.parse(raw);
+                        if (Array.isArray(arr) && arr.length) {
+                            state.favorites = [...new Set(arr.map(x => String(x).toUpperCase().trim()).filter(Boolean))];
+                            return;
+                        }
+                    }
+                } catch (e) {}
+                state.favorites = [...DEFAULT_FAVORITES];
+            }
+
+            function saveFavorites() {
+                try { localStorage.setItem(STORAGE_FAV_KEY, JSON.stringify(state.favorites)); } catch (e) {}
+                renderFavoritesBar();
+                updateCurFavButtons();
+                renderFavModalList();
+            }
+
+            function isFav(sym) {
+                return state.favorites.includes((sym || '').toUpperCase().trim());
+            }
+
+            function toggleFavorite(sym) {
+                const s = (sym || '').toUpperCase().trim();
+                if (!s) return;
+                const idx = state.favorites.indexOf(s);
+                if (idx >= 0) {
+                    state.favorites.splice(idx, 1);
+                    showToast(`${s} favorilerden çıkarıldı.`);
+                } else {
+                    state.favorites.push(s);
+                    showToast(`${s} favorilere eklendi.`);
+                }
+                saveFavorites();
+            }
+
+            function renderFavoritesBar() {
+                const box = $('favoritesBarList');
+                if (!box) return;
+                box.innerHTML = state.favorites.map(s => {
+                    const active = s === state.symbol;
+                    return `<button type="button" data-fav-sym="${s}" class="px-2 py-1 rounded-lg font-mono text-[11px] font-semibold border transition ${
+                        active ? 'bg-sky-400/20 text-sky-200 border-sky-400/60' : 'bg-card hover:bg-hoverc text-slate-200 border-borderc'
+                    }">${s}</button>`;
+                }).join('');
+            }
+
+            function updateCurFavButtons() {
+                const f = isFav(state.symbol);
+                if ($('toggleCurFavIcon')) $('toggleCurFavIcon').textContent = f ? '★' : '☆';
+                if ($('toggleCurFavText')) $('toggleCurFavText').textContent = f ? 'Favoride' : 'Ekle';
+                if ($('hudFavStarBtn')) {
+                    $('hudFavStarBtn').textContent = f ? '★' : '☆';
+                    $('hudFavStarBtn').className = `text-sm leading-none transition ${f ? 'text-amber-400' : 'text-slate-400 hover:text-amber-300'}`;
+                }
+            }
+
+            function renderFavModalList() {
+                const box = $('favModalListContainer');
+                if (!box) return;
+                if (!state.favorites.length) {
+                    box.innerHTML = '<div class="text-slate-400 text-center py-4">Henüz favori eklenmedi.</div>';
+                    return;
+                }
+                box.innerHTML = state.favorites.map((s, i) => `
+                    <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-appbg border border-borderc">
+                        <button type="button" data-fav-open="${s}" class="font-mono font-bold text-white hover:text-sky-300 text-left flex-1">${s}</button>
+                        <div class="flex items-center gap-1">
+                            <button type="button" data-fav-up="${i}" class="px-2 py-0.5 rounded bg-card hover:bg-hoverc border border-borderc text-slate-300 ${i === 0 ? 'opacity-40' : ''}">↑</button>
+                            <button type="button" data-fav-down="${i}" class="px-2 py-0.5 rounded bg-card hover:bg-hoverc border border-borderc text-slate-300 ${i === state.favorites.length - 1 ? 'opacity-40' : ''}">↓</button>
+                            <button type="button" data-fav-del="${s}" class="px-2 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300">✕</button>
+                        </div>
+                    </div>
+                `).join('');
+            }
+
+            // =====================================================================
+            // VERİ ÇEKME (BINANCE ÇOKLU UÇ NOKTA + CLOUDFLARE WORKER / YAHOO)
+            // =====================================================================
+            async function fetchWithTimeout(url, ms) {
+                const ctrl = new AbortController();
+                const t = setTimeout(() => ctrl.abort(), ms || 8000);
+                try {
+                    const r = await fetch(url, { signal: ctrl.signal });
+                    return r;
+                } finally {
+                    clearTimeout(t);
+                }
+            }
+
+            async function fetchBinanceBars(sym, tf) {
+                const interval = { '15m': '15m', '1h': '1h', '4h': '4h', '1d': '1d', '1w': '1w' }[tf] || '1d';
+                const hosts = [
+                    'https://data-api.binance.vision',
+                    'https://api.binance.com',
+                    'https://api1.binance.com',
+                    'https://api3.binance.com'
+                ];
+                let lastErr = '';
+                for (const host of hosts) {
+                    try {
+                        const url = `${host}/api/v3/klines?symbol=${encodeURIComponent(sym)}&interval=${interval}&limit=300`;
+                        const r = await fetchWithTimeout(url, 8000);
+                        if (!r.ok) { lastErr = `HTTP ${r.status}`; continue; }
+                        const raw = await r.json();
+                        if (!Array.isArray(raw) || raw.length < 20) { lastErr = 'Yetersiz mum verisi.'; continue; }
+                        const bars = raw.map(k => ({
+                            time: Math.floor(Number(k[0]) / 1000),
+                            open: Number(k[1]),
+                            high: Number(k[2]),
+                            low: Number(k[3]),
+                            close: Number(k[4]),
+                            volume: Number(k[5]) || 0
+                        })).filter(b => Number.isFinite(b.time) && Number.isFinite(b.close) && b.close > 0);
+                        if (bars.length >= 20) return bars;
+                    } catch (e) {
+                        lastErr = (e && e.message) || 'Ağ hatası';
+                    }
+                }
+                // Worker yedeği (BTCUSDT -> BTC-USD)
+                if (state.workerUrl && sym.endsWith('USDT')) {
+                    const ySym = sym.replace(/USDT$/, '-USD');
+                    try { return await fetchYahooBars(ySym, tf); } catch (e) {}
+                }
+                throw new Error(`Binance verisi alınamadı (${lastErr}).`);
+            }
+
+            function parseYahooJson(json) {
+                const res = json && json.chart && json.chart.result && json.chart.result[0];
+                if (!res || !Array.isArray(res.timestamp)) throw new Error('Yahoo yanıtı geçersiz veya sembol bulunamadı.');
+                const q = (res.indicators && res.indicators.quote && res.indicators.quote[0]) || {};
+                const ts = res.timestamp;
+                const clean = [];
+                const seen = new Set();
+                for (let i = 0; i < ts.length; i++) {
+                    const t = Number(ts[i]);
+                    const o = Number(q.open && q.open[i]);
+                    const h = Number(q.high && q.high[i]);
+                    const l = Number(q.low && q.low[i]);
+                    const c = Number(q.close && q.close[i]);
+                    const v = Number(q.volume && q.volume[i]) || 0;
+                    if (!Number.isFinite(t) || !Number.isFinite(o) || !Number.isFinite(h) || !Number.isFinite(l) || !Number.isFinite(c)) continue;
+                    if (o <= 0 || h <= 0 || l <= 0 || c <= 0 || seen.has(t)) continue;
+                    seen.add(t);
+                    clean.push({ time: t, open: o, high: h, low: l, close: c, volume: v });
+                }
+                clean.sort((a, b) => a.time - b.time);
+                if (clean.length < 20) throw new Error('Yetersiz mum verisi.');
+                return clean.slice(-300);
+            }
+
+            async function fetchYahooBars(sym, tf, customRange) {
+                if (!state.workerUrl) throw new Error('BIST/ABD hisseleri için önce sağ üstten Cloudflare Worker adresinizi kaydedin.');
+                const map = {
+                    '15m': { interval: '15m', range: '1mo' },
+                    '1h':  { interval: '60m', range: '3mo' },
+                    '4h':  { interval: '60m', range: '6mo' },
+                    '1d':  { interval: '1d',  range: '2y' },
+                    '1w':  { interval: '1wk', range: '5y' }
+                }[tf] || { interval: '1d', range: '2y' };
+                const base = state.workerUrl.replace(/\/+$/, '');
+                const url = `${base}/?symbol=${encodeURIComponent(sym)}&interval=${map.interval}&range=${customRange || map.range}`;
+                const r = await fetchWithTimeout(url, 10000);
+                if (!r.ok) throw new Error(`Worker HTTP ${r.status}`);
+                const json = await r.json();
+                let bars = parseYahooJson(json);
+                if (tf === '4h') bars = resampleBars(bars, 4);
+                return bars.slice(-300);
+            }
+
+            function resampleBars(bars, groupN) {
+                const out = [];
+                for (let i = 0; i < bars.length; i += groupN) {
+                    const g = bars.slice(i, i + groupN);
+                    if (!g.length) continue;
+                    out.push({
+                        time: g[0].time,
+                        open: g[0].open,
+                        high: Math.max(...g.map(x => x.high)),
+                        low: Math.min(...g.map(x => x.low)),
+                        close: g[g.length - 1].close,
+                        volume: g.reduce((a, x) => a + x.volume, 0)
+                    });
+                }
+                return out;
+            }
+
+            async function fetchBars(src, sym, tf) {
+                return src === 'binance' ? fetchBinanceBars(sym, tf) : fetchYahooBars(sym, tf);
+            }
+
             async function fetchMtfCached(src, sym, upperTf) {
                 const k = `${src}:${sym}:${upperTf}`;
                 const c = mtfCache.get(k);
@@ -716,6 +1279,602 @@
                 const bars = await fetchBars(src, sym, upperTf);
                 mtfCache.set(k, { ts: Date.now(), bars });
                 return bars;
+            }
+
+            // =====================================================================
+            // 2. & 3. KATMAN: BINANCE KATALOG + GLOBAL YAHOO AUTOCOMPLETE
+            // =====================================================================
+            async function preloadBinanceCatalog() {
+                try {
+                    const cached = localStorage.getItem(STORAGE_BINANCE_CAT_KEY);
+                    if (cached) {
+                        const parsed = JSON.parse(cached);
+                        if (parsed && Date.now() - parsed.ts < BINANCE_CAT_TTL && Array.isArray(parsed.list)) {
+                            state.binanceCatalog = parsed.list;
+                            return;
+                        }
+                    }
+                } catch (e) {}
+                try {
+                    const r = await fetchWithTimeout('https://data-api.binance.vision/api/v3/exchangeInfo', 8000);
+                    if (!r.ok) return;
+                    const data = await r.json();
+                    const list = (data.symbols || [])
+                        .filter(s => s.status === 'TRADING' && s.quoteAsset === 'USDT')
+                        .map(s => ({
+                            symbol: s.symbol,
+                            name: `${s.baseAsset} / USDT`,
+                            exch: 'Binance',
+                            cat: 'Kripto',
+                            kw: `${s.baseAsset.toLowerCase()} ${s.symbol.toLowerCase()} kripto`
+                        }));
+                    state.binanceCatalog = list;
+                    try { localStorage.setItem(STORAGE_BINANCE_CAT_KEY, JSON.stringify({ ts: Date.now(), list })); } catch (e) {}
+                } catch (e) {}
+            }
+
+            function rankSuggestions(q, remoteList) {
+                const nq = normTr(q).trim();
+                const merged = new Map();
+                function addItem(item, boost) {
+                    const key = item.symbol.toUpperCase();
+                    const ns = normTr(item.symbol), nn = normTr(item.name), nk = normTr(item.kw || '');
+                    let sc = boost;
+                    if (!nq) sc += 5;
+                    else if (ns === nq) sc += 120;
+                    else if (ns.startsWith(nq)) sc += 90;
+                    else if (nn.startsWith(nq)) sc += 75;
+                    else if (ns.includes(nq) || nn.includes(nq) || nk.includes(nq)) sc += 50;
+                    else return;
+                    const prev = merged.get(key);
+                    if (!prev || sc > prev._sc) merged.set(key, { ...item, _sc: sc });
+                }
+                LOCAL_SYMBOLS.forEach(x => addItem(x, 20));
+                state.binanceCatalog.forEach(x => addItem(x, 8));
+                (remoteList || []).forEach(x => addItem(x, 15));
+                return [...merged.values()].sort((a, b) => b._sc - a._sc).slice(0, 14);
+            }
+
+            function renderAc(items, footerText) {
+                state.acItems = items;
+                state.acIndex = -1;
+                const dd = $('acDropdown'), list = $('acList'), foot = $('acFooter');
+                if (!items.length && !footerText) { dd.classList.add('hidden'); return; }
+                list.innerHTML = items.length ? items.map((it, idx) => {
+                    const fav = isFav(it.symbol);
+                    return `
+                    <div data-ac-idx="${idx}" class="px-3 py-2 hover:bg-hoverc cursor-pointer flex items-center justify-between gap-2 transition">
+                        <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-1.5">
+                                <span class="font-mono font-bold text-xs text-white">${it.symbol}</span>
+                                <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-card border border-borderc text-sky-300">${it.exch || it.cat || ''}</span>
+                            </div>
+                            <div class="text-[11px] text-slate-400 truncate">${it.name || ''}</div>
+                        </div>
+                        <button type="button" data-ac-fav="${it.symbol}" title="Favoriye Ekle / Çıkar"
+                            class="px-2 py-1 rounded-lg hover:bg-panel text-sm ${fav ? 'text-amber-400' : 'text-slate-500 hover:text-amber-300'}">${fav ? '★' : '☆'}</button>
+                    </div>`;
+                }).join('') : '<div class="px-3 py-3 text-xs text-slate-400 text-center">Eşleşen sembol bulunamadı.</div>';
+                if (footerText) { foot.textContent = footerText; foot.classList.remove('hidden'); }
+                else foot.classList.add('hidden');
+                dd.classList.remove('hidden');
+            }
+
+            function triggerAutocomplete(val) {
+                const q = (val || '').trim();
+                const local = rankSuggestions(q, []);
+                const needWorkerMsg = (!state.workerUrl && q.length >= 2) ? 'Dünya borsaları canlı araması için Worker Ayarla üzerinden /search kodunu ekleyin.' : '';
+                renderAc(local, needWorkerMsg);
+
+                clearTimeout(state.acDebounce);
+                if (!state.workerUrl || q.length < 2) { $('acLoadingBar').classList.add('hidden'); return; }
+                const seq = ++state.acSeq;
+                state.acDebounce = setTimeout(async () => {
+                    $('acLoadingBar').classList.remove('hidden');
+                    try {
+                        const base = state.workerUrl.replace(/\/+$/, '');
+                        const r = await fetchWithTimeout(`${base}/search?q=${encodeURIComponent(q)}`, 5000);
+                        if (!r.ok || seq !== state.acSeq) return;
+                        const data = await r.json();
+                        const remote = (data.quotes || [])
+                            .filter(x => x && x.symbol && (x.quoteType === 'EQUITY' || x.quoteType === 'ETF' || x.quoteType === 'INDEX' || x.quoteType === 'FUTURE' || x.quoteType === 'CURRENCY'))
+                            .map(x => ({
+                                symbol: x.symbol,
+                                name: x.shortname || x.longname || x.symbol,
+                                exch: x.exchDisp || x.exchange || '',
+                                cat: x.quoteType || '',
+                                kw: `${x.symbol} ${x.shortname || ''} ${x.longname || ''}`
+                            }));
+                        if (seq === state.acSeq) renderAc(rankSuggestions(q, remote), '');
+                    } catch (e) {} finally {
+                        if (seq === state.acSeq) $('acLoadingBar').classList.add('hidden');
+                    }
+                }, 260);
+            }
+
+            // =====================================================================
+            // MATEMATİK & İNDİKATÖR MOTORU (EMA, ATR, BB SQUEEZE, RSI, PIVOT)
+            // =====================================================================
+            function calcEMA(bars, period) {
+                const n = bars.length, out = new Array(n).fill(null);
+                if (n < period) return out;
+                const k = 2 / (period + 1);
+                let sum = 0;
+                for (let i = 0; i < period; i++) sum += bars[i].close;
+                let ema = sum / period;
+                out[period - 1] = ema;
+                for (let i = period; i < n; i++) {
+                    ema = bars[i].close * k + ema * (1 - k);
+                    out[i] = ema;
+                }
+                return out;
+            }
+
+            function calcATR(bars, period) {
+                const n = bars.length, out = new Array(n).fill(null);
+                if (n < period + 1) return out;
+                const tr = new Array(n).fill(0);
+                tr[0] = bars[0].high - bars[0].low;
+                for (let i = 1; i < n; i++) {
+                    const pc = bars[i - 1].close;
+                    tr[i] = Math.max(bars[i].high - bars[i].low, Math.abs(bars[i].high - pc), Math.abs(bars[i].low - pc));
+                }
+                let sum = 0;
+                for (let i = 1; i <= period; i++) sum += tr[i];
+                let atr = sum / period;
+                out[period] = atr;
+                for (let i = period + 1; i < n; i++) {
+                    atr = ((atr * (period - 1)) + tr[i]) / period;
+                    out[i] = atr;
+                }
+                return out;
+            }
+
+            function calcWilderRSI(bars, period) {
+                const n = bars.length, out = new Array(n).fill(null);
+                if (n <= period) return out;
+                let gains = 0, losses = 0;
+                for (let i = 1; i <= period; i++) {
+                    const d = bars[i].close - bars[i - 1].close;
+                    if (d >= 0) gains += d; else losses -= d;
+                }
+                let avgG = gains / period, avgL = losses / period;
+                out[period] = avgL === 0 ? 100 : 100 - (100 / (1 + avgG / avgL));
+                for (let i = period + 1; i < n; i++) {
+                    const d = bars[i].close - bars[i - 1].close;
+                    const g = d > 0 ? d : 0, l = d < 0 ? -d : 0;
+                    avgG = (avgG * (period - 1) + g) / period;
+                    avgL = (avgL * (period - 1) + l) / period;
+                    out[i] = avgL === 0 ? 100 : 100 - (100 / (1 + avgG / avgL));
+                }
+                return out;
+            }
+
+            function calcVolatilitySqueeze(bars, atrArr) {
+                const n = bars.length;
+                if (n < 35) return { isSqueeze: false, pct: 50, bbWidth: 0 };
+                const widths = [];
+                for (let i = 19; i < n; i++) {
+                    let sum = 0;
+                    for (let j = i - 19; j <= i; j++) sum += bars[j].close;
+                    const mean = sum / 20;
+                    let v = 0;
+                    for (let j = i - 19; j <= i; j++) v += Math.pow(bars[j].close - mean, 2);
+                    const sd = Math.sqrt(v / 20);
+                    const w = mean > 0 ? (4 * sd) / mean : 0;
+                    widths.push(w);
+                }
+                const recent = widths.slice(-50);
+                const curW = recent[recent.length - 1] || 0;
+                const below = recent.filter(w => w <= curW).length;
+                const pct = Math.round((below / Math.max(1, recent.length)) * 100);
+
+                // ATR daralma teyidi
+                const validAtr = atrArr.slice(-50).filter(Number.isFinite);
+                const curAtr = validAtr[validAtr.length - 1] || 0;
+                const avgAtr = validAtr.length ? validAtr.reduce((a, b) => a + b, 0) / validAtr.length : curAtr;
+                const atrTight = avgAtr > 0 ? (curAtr / avgAtr) < 0.92 : false;
+
+                return { isSqueeze: pct <= 35 || (pct <= 45 && atrTight), pct, bbWidth: curW };
+            }
+
+            function findPivots(bars, leftRight) {
+                const highs = [], lows = [], n = bars.length;
+                for (let i = leftRight; i < n - leftRight; i++) {
+                    let isH = true, isL = true;
+                    const hi = bars[i].high, lo = bars[i].low;
+                    for (let j = i - leftRight; j <= i + leftRight; j++) {
+                        if (j === i) continue;
+                        if (bars[j].high >= hi) isH = false;
+                        if (bars[j].low <= lo) isL = false;
+                        if (!isH && !isL) break;
+                    }
+                    if (isH) highs.push({ idx: i, time: bars[i].time, price: hi });
+                    if (isL) lows.push({ idx: i, time: bars[i].time, price: lo });
+                }
+                return { highs, lows };
+            }
+
+            // =====================================================================
+            // TREND ÇİZGİSİ (LOG / LIN) & SIKI FORMASYON MOTORU (PAKET 1)
+            // =====================================================================
+            function lineValAt(p1, p2, idx, isLog) {
+                const dx = p2.idx - p1.idx;
+                if (dx === 0) return p1.price;
+                const t = (idx - p1.idx) / dx;
+                if (isLog) {
+                    const y1 = Math.log(Math.max(p1.price, 1e-9));
+                    const y2 = Math.log(Math.max(p2.price, 1e-9));
+                    return Math.exp(y1 + (y2 - y1) * t);
+                }
+                return p1.price + (p2.price - p1.price) * t;
+            }
+
+            function evaluateCandidate(bars, u1, u2, l1, l2, isManual, atrArr, squeeze, liveLastBar) {
+                const n = bars.length;
+                if (u2.idx <= u1.idx || l2.idx <= l1.idx) return null;
+                const isLog = state.scaleMode === 'log';
+
+                const startCommon = Math.max(u1.idx, l1.idx);
+                const endLine = Math.max(u2.idx, l2.idx);
+                const totalSpan = Math.max(1, endLine - Math.min(u1.idx, l1.idx));
+                const overlapSpan = endLine - startCommon;
+                const overlapRatio = overlapSpan / totalSpan;
+
+                if (!isManual) {
+                    if (overlapRatio < 0.50) return null;
+                    if (endLine < n - 30) return null;
+                    if ((n - 1 - Math.min(u1.idx, l1.idx)) < 12) return null;
+                }
+
+                const initRes = lineValAt(u1, u2, startCommon, isLog);
+                const initSup = lineValAt(l1, l2, startCommon, isLog);
+                if (initRes <= initSup * 1.004) return null;
+                const initH = initRes - initSup;
+
+                // Kırılım arama (son 8 bar)
+                let breakoutDir = null, breakoutIdx = null;
+                const searchFrom = Math.max(endLine, n - 8);
+                for (let i = searchFrom; i < n; i++) {
+                    const r = lineValAt(u1, u2, i, isLog);
+                    const s = lineValAt(l1, l2, i, isLog);
+                    if (r <= s) break;
+                    if (bars[i].close > r * 1.0015) { breakoutDir = 'bull'; breakoutIdx = i; break; }
+                    if (bars[i].close < s * 0.9985) { breakoutDir = 'bear'; breakoutIdx = i; break; }
+                }
+
+                // Apex (Kesişim) Koruması
+                const checkEnd = breakoutIdx !== null ? breakoutIdx - 1 : n - 1;
+                const curRes = lineValAt(u1, u2, n - 1, isLog);
+                const curSup = lineValAt(l1, l2, n - 1, isLog);
+                const preRes = lineValAt(u1, u2, Math.max(startCommon, checkEnd), isLog);
+                const preSup = lineValAt(l1, l2, Math.max(startCommon, checkEnd), isLog);
+
+                if (!isManual) {
+                    if (preRes <= preSup || (preRes - preSup) < initH * 0.12) return null;
+                    if (breakoutIdx === null && curRes <= curSup) return null;
+                }
+
+                // Tam Aralık Gövde İhlali & Fitil Toleransı (U1'den / L1'den checkEnd'e)
+                let bodyBreach = 0, wickBreach = 0, upperTouch = 0, lowerTouch = 0;
+                const wickTol = 0.045;
+                const touchTol = 0.035;
+
+                for (let i = u1.idx; i <= checkEnd; i++) {
+                    const r = lineValAt(u1, u2, i, isLog);
+                    const s = lineValAt(l1, l2, i, isLog);
+                    const locH = Math.max(r - s, initH * 0.25);
+                    const bodyHi = Math.max(bars[i].open, bars[i].close);
+                    if (bodyHi > r + locH * 0.008) bodyBreach++;
+                    else if (bars[i].high > r + locH * wickTol) wickBreach++;
+                    if (Math.abs(bars[i].high - r) <= locH * touchTol) upperTouch++;
+                }
+
+                for (let i = l1.idx; i <= checkEnd; i++) {
+                    const r = lineValAt(u1, u2, i, isLog);
+                    const s = lineValAt(l1, l2, i, isLog);
+                    const locH = Math.max(r - s, initH * 0.25);
+                    const bodyLo = Math.min(bars[i].open, bars[i].close);
+                    if (bodyLo < s - locH * 0.008) bodyBreach++;
+                    else if (bars[i].low < s - locH * wickTol) wickBreach++;
+                    if (Math.abs(bars[i].low - s) <= locH * touchTol) lowerTouch++;
+                }
+
+                if (!isManual) {
+                    if (bodyBreach > 0) return null;
+                    if (wickBreach > 2) return null;
+                }
+
+                // Eğimler & Formasyon Sınıflandırması
+                const uPct = ((lineValAt(u1, u2, n - 1, isLog) - lineValAt(u1, u2, startCommon, isLog)) / Math.max(initRes, 1e-9)) * 100;
+                const lPct = ((lineValAt(l1, l2, n - 1, isLog) - lineValAt(l1, l2, startCommon, isLog)) / Math.max(initSup, 1e-9)) * 100;
+                const flat = 1.6;
+                const converging = (preRes - preSup) < initH * 0.88;
+
+                let name = 'Simetrik Üçgen', bias = 'NÖTR', conceptKey = 'sym_triangle';
+                if (Math.abs(uPct) <= flat && lPct > flat) {
+                    name = 'Yükselen Üçgen'; bias = 'BOĞA'; conceptKey = 'asc_triangle';
+                } else if (uPct < -flat && Math.abs(lPct) <= flat) {
+                    name = 'Alçalan Üçgen'; bias = 'AYI'; conceptKey = 'desc_triangle';
+                } else if (uPct < -flat && lPct < -flat && converging) {
+                    name = 'Alçalan Takoz'; bias = 'BOĞA'; conceptKey = 'falling_wedge';
+                } else if (uPct > flat && lPct > flat && converging) {
+                    name = 'Yükselen Takoz'; bias = 'AYI'; conceptKey = 'rising_wedge';
+                } else if (Math.abs(uPct) <= flat * 1.4 && Math.abs(lPct) <= flat * 1.4) {
+                    name = 'Yatay Kanal'; bias = 'NÖTR'; conceptKey = 'horiz_channel';
+                } else if (uPct < -flat && lPct > flat) {
+                    name = 'Simetrik Üçgen'; bias = 'NÖTR'; conceptKey = 'sym_triangle';
+                } else if (!isManual) {
+                    return null;
+                }
+
+                // Hacim Daralması
+                const midIdx = Math.floor((startCommon + checkEnd) / 2);
+                let volFirst = 0, volSecond = 0, c1 = 0, c2 = 0;
+                for (let i = startCommon; i <= checkEnd; i++) {
+                    if (i <= midIdx) { volFirst += bars[i].volume; c1++; }
+                    else { volSecond += bars[i].volume; c2++; }
+                }
+                const vAvg1 = c1 ? volFirst / c1 : 0, vAvg2 = c2 ? volSecond / c2 : 0;
+                const volContractPct = vAvg1 > 0 ? Math.round(((vAvg1 - vAvg2) / vAvg1) * 100) : 0;
+
+                // Paket 1: Kapanmamış Mum Koruması, ATR Kırılım Gücü & Retest Onayı
+                const isPreliminaryBreakout = Boolean(liveLastBar && breakoutIdx === n - 1);
+                let breakoutAtrRatio = 0, isWeakBreakout = false, retestConfirmed = false, retestIdx = null;
+                if (breakoutIdx !== null) {
+                    const bb = bars[breakoutIdx];
+                    const atrV = (atrArr && atrArr[breakoutIdx]) || (bb.close * 0.02);
+                    breakoutAtrRatio = atrV > 0 ? Math.abs(bb.close - bb.open) / atrV : 1;
+                    if (breakoutAtrRatio < 0.35) isWeakBreakout = true;
+
+                    // Retest: kırılımdan 1-6 bar sonra çizgiye geri dönüp tutunma
+                    if (breakoutIdx < n - 1) {
+                        for (let r = breakoutIdx + 1; r < Math.min(n, breakoutIdx + 7); r++) {
+                            const rb = bars[r];
+                            const rLine = lineValAt(u1, u2, r, isLog);
+                            const sLine = lineValAt(l1, l2, r, isLog);
+                            if (breakoutDir === 'bull' && rb.low <= rLine * 1.008 && rb.close > rLine) {
+                                retestConfirmed = true; retestIdx = r; break;
+                            }
+                            if (breakoutDir === 'bear' && rb.high >= sLine * 0.992 && rb.close < sLine) {
+                                retestConfirmed = true; retestIdx = r; break;
+                            }
+                        }
+                    }
+                }
+
+                // Kalite Puanı (0–100) ve Formasyon Skoru (0–35)
+                let quality = 46;
+                quality += Math.min(20, Math.round((overlapRatio - 0.45) * 40));
+                quality += Math.min(18, (Math.min(upperTouch, 4) + Math.min(lowerTouch, 4)) * 2.5);
+                if (volContractPct > 10) quality += 8;
+                if (squeeze && squeeze.isSqueeze) quality += 8;
+                if (retestConfirmed) quality += 8;
+                quality -= wickBreach * 5;
+                quality -= bodyBreach * 14;
+                if (isWeakBreakout) quality -= 10;
+                quality = Math.max(15, Math.min(98, Math.round(quality)));
+
+                let score = Math.round((quality / 100) * 35);
+                if (breakoutDir && !isWeakBreakout) score = Math.min(35, score + 3);
+
+                return {
+                    name, bias, conceptKey, u1, u2, l1, l2, startCommon,
+                    initRes, initSup, curRes, curSup,
+                    overlapPct: Math.round(overlapRatio * 100),
+                    upperTouch, lowerTouch, bodyBreach, wickBreach, volContractPct,
+                    breakoutDir, breakoutIdx, isPreliminaryBreakout, breakoutAtrRatio, isWeakBreakout,
+                    retestConfirmed, retestIdx, quality, score,
+                    barCount: n - Math.min(u1.idx, l1.idx)
+                };
+            }
+
+            function detectAutoPattern(bars, pivotN, atrArr, squeeze, liveLastBar) {
+                const { highs, lows } = findPivots(bars, pivotN);
+                const rH = highs.slice(-6), rL = lows.slice(-6);
+                if (rH.length < 2 || rL.length < 2) return null;
+                let best = null;
+                for (let i = 0; i < rH.length; i++) {
+                    for (let j = i + 1; j < rH.length; j++) {
+                        for (let k = 0; k < rL.length; k++) {
+                            for (let m = k + 1; m < rL.length; m++) {
+                                const cand = evaluateCandidate(bars, rH[i], rH[j], rL[k], rL[m], false, atrArr, squeeze, liveLastBar);
+                                if (cand && (!best || cand.quality > best.quality)) best = cand;
+                            }
+                        }
+                    }
+                }
+                return best;
+            }
+
+            // =====================================================================
+            // MUM & HACİM TEYİT MOTORU
+            // =====================================================================
+            function detectCandleConfirm(bars, pat) {
+                const n = bars.length;
+                if (n < 25) return { found: false, name: 'Henüz Bölgesel Teyit Yok', dir: null, volRatio: 0, score: 0, desc: 'Yeterli veri yok.' };
+                const idx = pat && pat.breakoutIdx !== null ? pat.breakoutIdx : n - 1;
+                const b = bars[idx], p = bars[idx - 1];
+                const body = Math.abs(b.close - b.open);
+                const range = Math.max(b.high - b.low, 1e-9);
+                const upWick = b.high - Math.max(b.open, b.close);
+                const loWick = Math.min(b.open, b.close) - b.low;
+                const isGreen = b.close > b.open;
+
+                let vSum = 0;
+                const vStart = Math.max(0, idx - 20);
+                for (let i = vStart; i < idx; i++) vSum += bars[i].volume;
+                const vAvg = idx > vStart ? vSum / (idx - vStart) : 0;
+                const volRatio = vAvg > 0 ? b.volume / vAvg : 1;
+
+                let found = false, name = 'Henüz Bölgesel Teyit Yok', dir = null, desc = 'Kırılım veya çizgi temas bölgesinde teyit mumu kapanışı bekleniyor.', baseScore = 0;
+                const pBody = Math.abs(p.close - p.open);
+
+                if (isGreen && body / range >= 0.72) {
+                    found = true; name = 'Boğa Marubozu'; dir = 'bull'; baseScore = 24;
+                    desc = 'Fitilsiz güçlü yeşil gövdeyle alıcı hakimiyeti teyit edildi.';
+                } else if (!isGreen && body / range >= 0.72) {
+                    found = true; name = 'Ayı Marubozu'; dir = 'bear'; baseScore = 24;
+                    desc = 'Fitilsiz güçlü kırmızı gövdeyle satıcı hakimiyeti teyit edildi.';
+                } else if (isGreen && p.close < p.open && b.close > p.open && b.open <= p.close && body > pBody) {
+                    found = true; name = 'Boğa Yutan (Engulfing)'; dir = 'bull'; baseScore = 23;
+                    desc = 'Yeşil mum önceki kırmızı gövdeyi tamamen yutarak güçlü dönüş verdi.';
+                } else if (!isGreen && p.close > p.open && b.close < p.open && b.open >= p.close && body > pBody) {
+                    found = true; name = 'Ayı Yutan (Engulfing)'; dir = 'bear'; baseScore = 23;
+                    desc = 'Kırmızı mum önceki yeşil gövdeyi tamamen yutarak satış baskısını onayladı.';
+                } else if (loWick >= body * 2 && upWick <= body * 0.6) {
+                    found = true; name = 'Çekiç / Pin Bar (Boğa)'; dir = 'bull'; baseScore = 19;
+                    desc = 'Uzun alt fitille destek bölgesinden güçlü alıcı tepkisi geldi.';
+                } else if (upWick >= body * 2 && loWick <= body * 0.6) {
+                    found = true; name = 'Kayan Yıldız (Ayı)'; dir = 'bear'; baseScore = 19;
+                    desc = 'Uzun üst fitille direnç bölgesinden sert reddedilme gerçekleşti.';
+                } else if (pat && pat.breakoutDir) {
+                    found = true;
+                    dir = pat.breakoutDir;
+                    name = dir === 'bull' ? 'Kırılım Kapanışı (Boğa)' : 'Kırılım Kapanışı (Ayı)';
+                    baseScore = 16;
+                    desc = 'Trend çizgisi dışında kırılım kapanışı gerçekleşti.';
+                }
+
+                let volBonus = 0;
+                if (found) {
+                    if (volRatio >= 1.5) volBonus = 11;
+                    else if (volRatio >= 1.2) volBonus = 7;
+                    else if (volRatio >= 0.9) volBonus = 3;
+                    else volBonus = -4;
+                }
+                const score = found ? Math.max(4, Math.min(35, baseScore + volBonus)) : 0;
+                return { found, idx, name, dir, volRatio, score, desc };
+            }
+
+            // =====================================================================
+            // RSI ANALİZ & GÖRÜŞ HATTI (LINE-OF-SIGHT) UYUMSUZLUK MOTORU
+            // =====================================================================
+            function analyzeRSI(bars, period) {
+                const n = bars.length;
+                const rsiArr = calcWilderRSI(bars, period);
+                const rsiData = [];
+                const rsiByTime = new Map();
+                for (let i = 0; i < n; i++) {
+                    const v = rsiArr[i];
+                    if (Number.isFinite(v)) {
+                        rsiData.push({ time: bars[i].time, value: v });
+                        rsiByTime.set(bars[i].time, v);
+                    } else {
+                        // 1:1 Yatay hizalama için WhitespaceData
+                        rsiData.push({ time: bars[i].time });
+                    }
+                }
+                const lastRSI = rsiArr[n - 1];
+                let zoneLabel = 'Nötr', zoneCls = 'text-slate-300';
+                if (Number.isFinite(lastRSI)) {
+                    if (lastRSI >= 70) { zoneLabel = 'Aşırı Alım (70+)'; zoneCls = 'text-rose-400'; }
+                    else if (lastRSI <= 30) { zoneLabel = 'Aşırı Satım (30-)'; zoneCls = 'text-emerald-400'; }
+                    else if (lastRSI >= 50) { zoneLabel = 'Boğa Momentum'; zoneCls = 'text-emerald-300'; }
+                    else { zoneLabel = 'Ayı Momentum'; zoneCls = 'text-rose-300'; }
+                }
+
+                // RSI Pivotları (3 bar pencere)
+                const pHighs = [], pLows = [];
+                for (let i = period + 3; i < n - 2; i++) {
+                    const rv = rsiArr[i];
+                    if (!Number.isFinite(rv)) continue;
+                    let isH = true, isL = true;
+                    for (let j = i - 3; j <= i + 3; j++) {
+                        if (j === i || !Number.isFinite(rsiArr[j])) continue;
+                        if (rsiArr[j] >= rv) isH = false;
+                        if (rsiArr[j] <= rv) isL = false;
+                    }
+                    if (isH) pHighs.push({ idx: i, time: bars[i].time, rsi: rv, price: bars[i].high, close: bars[i].close });
+                    if (isL) pLows.push({ idx: i, time: bars[i].time, rsi: rv, price: bars[i].low, close: bars[i].close });
+                }
+
+                // Görüş Hattı (Line-of-Sight) Kontrolü: aradaki barlar çizgiyi delmemeli
+                function hasClearLineOfSight(a, b, isHigh) {
+                    const dx = b.idx - a.idx;
+                    if (dx < 5 || dx > 50) return false;
+                    if ((n - 1 - b.idx) > 35) return false;
+                    for (let k = a.idx + 1; k < b.idx; k++) {
+                        const t = (k - a.idx) / dx;
+                        const rLine = a.rsi + (b.rsi - a.rsi) * t;
+                        const pLine = a.close + (b.close - a.close) * t;
+                        const rk = rsiArr[k];
+                        if (!Number.isFinite(rk)) continue;
+                        if (isHigh) {
+                            if (rk > rLine + 1.5) return false;
+                            if (bars[k].close > pLine * 1.006) return false;
+                        } else {
+                            if (rk < rLine - 1.5) return false;
+                            if (bars[k].close < pLine * 0.994) return false;
+                        }
+                    }
+                    return true;
+                }
+
+                const signals = [], divConnectors = [];
+
+                // Pozitif & Gizli Pozitif Uyumsuzluk (Dipler)
+                if (pLows.length >= 2) {
+                    const b = pLows[pLows.length - 1];
+                    for (let i = pLows.length - 2; i >= Math.max(0, pLows.length - 4); i--) {
+                        const a = pLows[i];
+                        if (!hasClearLineOfSight(a, b, false)) continue;
+                        if (b.price < a.price * 0.998 && b.rsi > a.rsi + 2.0) {
+                            signals.push({ dir: 'bull', title: 'Pozitif Uyumsuzluk', desc: `Fiyat daha düşük dip yaparken RSI yükseldi (${a.rsi.toFixed(1)} → ${b.rsi.toFixed(1)}).` });
+                            divConnectors.push({ dir: 'bull', label: 'Poz. Uyum.', a, b });
+                            break;
+                        } else if (b.price > a.price * 1.002 && b.rsi < a.rsi - 2.0) {
+                            signals.push({ dir: 'bull', title: 'Gizli Pozitif Uyumsuzluk', desc: `Yükselen dip yapısında RSI soğudu (${a.rsi.toFixed(1)} → ${b.rsi.toFixed(1)}).` });
+                            divConnectors.push({ dir: 'bull', label: 'Gizli Poz.', a, b });
+                            break;
+                        }
+                    }
+                }
+
+                // Negatif & Gizli Negatif Uyumsuzluk (Tepeler)
+                if (pHighs.length >= 2) {
+                    const b = pHighs[pHighs.length - 1];
+                    for (let i = pHighs.length - 2; i >= Math.max(0, pHighs.length - 4); i--) {
+                        const a = pHighs[i];
+                        if (!hasClearLineOfSight(a, b, true)) continue;
+                        if (b.price > a.price * 1.002 && b.rsi < a.rsi - 2.0) {
+                            signals.push({ dir: 'bear', title: 'Negatif Uyumsuzluk', desc: `Fiyat yeni tepe yaparken RSI zayıfladı (${a.rsi.toFixed(1)} → ${b.rsi.toFixed(1)}).` });
+                            divConnectors.push({ dir: 'bear', label: 'Neg. Uyum.', a, b });
+                            break;
+                        } else if (b.price < a.price * 0.998 && b.rsi > a.rsi + 2.0) {
+                            signals.push({ dir: 'bear', title: 'Gizli Negatif Uyumsuzluk', desc: `Alçalan tepe yapısında RSI aşırı şişti (${a.rsi.toFixed(1)} → ${b.rsi.toFixed(1)}).` });
+                            divConnectors.push({ dir: 'bear', label: 'Gizli Neg.', a, b });
+                            break;
+                        }
+                    }
+                }
+
+                return { rsiArr, rsiData, rsiByTime, lastRSI, zoneLabel, zoneCls, signals, divConnectors };
+            }
+
+            // =====================================================================
+            // MTF ANALİZİ
+            // =====================================================================
+            function analyzeMtf(mtfBars, refPrice, upperTf) {
+                if (!mtfBars || mtfBars.length < 25) return null;
+                const n = mtfBars.length;
+                const e50 = calcEMA(mtfBars, 50)[n - 1];
+                const e200 = calcEMA(mtfBars, 200)[n - 1];
+                const rsi = calcWilderRSI(mtfBars, 14)[n - 1];
+                const lastC = mtfBars[n - 1].close;
+
+                let trend = 'NÖTR';
+                if (Number.isFinite(e50) && Number.isFinite(e200)) {
+                    if (lastC > e50 && e50 > e200) trend = 'BOĞA';
+                    else if (lastC < e50 && e50 < e200) trend = 'AYI';
+                } else if (Number.isFinite(e50)) {
+                    trend = lastC > e50 ? 'BOĞA' : 'AYI';
+                }
+
+                const { highs, lows } = findPivots(mtfBars, 4);
+                const above = highs.map(x => x.price).filter(p => p > refPrice * 1.005).sort((a, b) => a - b);
+                const below = lows.map(x => x.price).filter(p => p < refPrice * 0.995).sort((a, b) => b - a);
+                return { upperTf, trend, e50, e200, rsi, nearestRes: above[0] || null, nearestSup: below[0] || null };
             }
 
             // =====================================================================
@@ -769,7 +1928,6 @@
                 const trades = [];
                 let lastTradeEntryIdx = -999;
 
-                // Sadece geçmişte onaylanmış pivotlarla (p.idx <= t - pivotN) yürü — sıfır lookahead
                 const startT = Math.max(45, n - 220);
                 const endT = n - 6;
 
@@ -807,7 +1965,6 @@
                     }
 
                     if (!best) continue;
-
                     const entryIdx = best.breakoutIdx;
                     if (entryIdx - lastTradeEntryIdx < 8 || entryIdx >= n - 2) continue;
 
@@ -840,9 +1997,8 @@
                     const risk = Math.max(Math.abs(entry - sl), 1e-9);
                     const rr1 = Math.abs(tp1 - entry) / risk;
                     const rr2 = Math.abs(tp2 - entry) / risk;
-                    if (rr2 < 1.2) continue; // Çok düşük R:R kurulumlarını simülasyonda da ele
+                    if (rr2 < 1.2) continue;
 
-                    // İleriye doğru sonucu ölç (maks 45 bar)
                     let outcome = 'OPEN', rVal = 0, hitTp1 = false;
                     const maxFwd = Math.min(n - 1, entryIdx + 45);
                     for (let f = entryIdx + 1; f <= maxFwd; f++) {
@@ -851,7 +2007,7 @@
                             if (!hitTp1 && fb.low <= sl) { outcome = 'SL'; rVal = -1.0; break; }
                             if (!hitTp1 && fb.high >= tp1) hitTp1 = true;
                             if (fb.high >= tp2) { outcome = 'TP2'; rVal = 0.5 * rr1 + 0.5 * rr2; break; }
-                            if (hitTp1 && fb.low <= entry) { outcome = 'TP1'; rVal = 0.5 * rr1; break; } // Kalan yarı Breakeven
+                            if (hitTp1 && fb.low <= entry) { outcome = 'TP1'; rVal = 0.5 * rr1; break; }
                         } else {
                             if (!hitTp1 && fb.high >= sl) { outcome = 'SL'; rVal = -1.0; break; }
                             if (!hitTp1 && fb.low <= tp1) hitTp1 = true;
@@ -862,13 +2018,7 @@
                     if (outcome === 'OPEN' && hitTp1) { outcome = 'TP1'; rVal = 0.5 * rr1; }
 
                     lastTradeEntryIdx = entryIdx;
-                    trades.push({
-                        time: bars[entryIdx].time,
-                        dir,
-                        name: best.name,
-                        outcome,
-                        rVal: Number(rVal.toFixed(2))
-                    });
+                    trades.push({ time: bars[entryIdx].time, dir, name: best.name, outcome, rVal: Number(rVal.toFixed(2)) });
                 }
 
                 const tp2 = trades.filter(x => x.outcome === 'TP2').length;
@@ -881,7 +2031,63 @@
 
                 return { total: trades.length, closed, tp2, tp1, sl, open, winRate, netR, trades: trades.slice(-6).reverse() };
             }
-// ... existing code ... -->
+
+            // =====================================================================
+            // BİRLEŞİK ANALİZ MOTORU
+            // =====================================================================
+            function runAnalysis() {
+                const bars = state.bars;
+                if (!bars || bars.length < 25) return;
+                const n = bars.length;
+                const ema50 = calcEMA(bars, 50);
+                const ema200 = calcEMA(bars, 200);
+                const atrArr = calcATR(bars, 14);
+                const lastAtr = atrArr[n - 1] || (bars[n - 1].close * 0.02);
+                const squeeze = calcVolatilitySqueeze(bars, atrArr);
+
+                // Canlı (kapanmamış) son mum tespiti
+                const tfSec = TF_SECONDS[state.timeframe] || 86400;
+                const nowSec = Math.floor(Date.now() / 1000);
+                const liveLastBar = state.activeSource !== 'CSV' && (nowSec - bars[n - 1].time) < tfSec;
+
+                let pat = null;
+                if (state.mode === 'manual') {
+                    if (state.manualPoints.length === 4) {
+                        const [u1, u2, l1, l2] = state.manualPoints;
+                        const sU = u1.idx <= u2.idx ? [u1, u2] : [u2, u1];
+                        const sL = l1.idx <= l2.idx ? [l1, l2] : [l2, l1];
+                        pat = evaluateCandidate(bars, sU[0], sU[1], sL[0], sL[1], true, atrArr, squeeze, liveLastBar);
+                    }
+                } else {
+                    pat = detectAutoPattern(bars, state.pivotN, atrArr, squeeze, liveLastBar);
+                }
+
+                const candle = detectCandleConfirm(bars, pat);
+                const rsi = analyzeRSI(bars, state.rsiPeriod);
+
+                // İşlem Yönü
+                let dir = null;
+                if (pat) {
+                    if (pat.breakoutDir) dir = pat.breakoutDir;
+                    else if (pat.bias === 'BOĞA') dir = 'bull';
+                    else if (pat.bias === 'AYI') dir = 'bear';
+                    else if (candle.dir) dir = candle.dir;
+                }
+
+                // RSI Puanlama (%30) & Çelişki Tespiti
+                let rsiScore = 15, conflict = false;
+                if (dir && Number.isFinite(rsi.lastRSI)) {
+                    if (dir === 'bull') {
+                        rsiScore = rsi.lastRSI >= 50 && rsi.lastRSI <= 72 ? 22 : rsi.lastRSI > 75 ? 10 : 14;
+                        if (rsi.signals.some(s => s.dir === 'bull')) rsiScore = Math.min(30, rsiScore + 8);
+                        if (rsi.signals.some(s => s.dir === 'bear')) { rsiScore = Math.max(0, rsiScore - 12); conflict = true; }
+                    } else {
+                        rsiScore = rsi.lastRSI <= 50 && rsi.lastRSI >= 28 ? 22 : rsi.lastRSI < 25 ? 10 : 14;
+                        if (rsi.signals.some(s => s.dir === 'bear')) rsiScore = Math.min(30, rsiScore + 8);
+                        if (rsi.signals.some(s => s.dir === 'bull')) { rsiScore = Math.max(0, rsiScore - 12); conflict = true; }
+                    }
+                }
+
                 // MTF Katsayısı (-18 to +12)
                 let mtfMod = 0;
                 if ($('chkMtf').checked && state.mtfData && dir) {
@@ -898,12 +2104,66 @@
                         benchMod = -10; benchStatus = 'headwind';
                     }
                 }
-// ... existing code ... -->
+
+                // Paket 1: Yapısal + ATR(14) Stop-Loss & MTF Duvar Korumalı Kademeli TP1/TP2
+                let plan = null;
+                if (pat && dir) {
+                    const entry = bars[n - 1].close;
+                    const linH = Math.abs(pat.initRes - pat.initSup);
+                    const logRatio = Math.max(1.01, pat.initRes / Math.max(pat.initSup, 1e-9));
+                    let sl, tp1, tp2, mtfCapped = false;
+
+                    if (dir === 'bull') {
+                        const refLow = pat.breakoutIdx !== null ? bars[pat.breakoutIdx].low : bars[n - 1].low;
+                        const anchor = Math.min(refLow, pat.curSup);
+                        sl = anchor - 0.75 * lastAtr;
+                        if (sl > entry - 0.5 * lastAtr) sl = entry - 1.0 * lastAtr;
+                        if (sl <= 0) sl = entry * 0.5;
+
+                        const raw1 = entry + linH * 0.618;
+                        const raw2 = Math.max(entry + linH, entry * logRatio);
+                        tp1 = Math.min(raw1, raw2);
+                        tp2 = Math.max(raw1, raw2);
+
+                        if ($('chkMtfWalls').checked && state.mtfData && state.mtfData.nearestRes) {
+                            const wall = state.mtfData.nearestRes * 0.996;
+                            if (wall > entry * 1.005 && wall < tp2) { tp2 = wall; mtfCapped = true; }
+                            if (wall > entry * 1.005 && wall < tp1) { tp1 = wall; mtfCapped = true; }
+                        }
+                    } else {
+                        const refHigh = pat.breakoutIdx !== null ? bars[pat.breakoutIdx].high : bars[n - 1].high;
+                        const anchor = Math.max(refHigh, pat.curRes);
+                        sl = anchor + 0.75 * lastAtr;
+                        if (sl < entry + 0.5 * lastAtr) sl = entry + 1.0 * lastAtr;
+
+                        const raw1 = Math.max(entry * 0.05, entry - linH * 0.618);
+                        const raw2 = Math.max(entry * 0.05, Math.min(entry - linH, entry / logRatio));
+                        tp1 = Math.max(raw1, raw2);
+                        tp2 = Math.min(raw1, raw2);
+
+                        if ($('chkMtfWalls').checked && state.mtfData && state.mtfData.nearestSup) {
+                            const wall = state.mtfData.nearestSup * 1.004;
+                            if (wall < entry * 0.995 && wall > tp2) { tp2 = wall; mtfCapped = true; }
+                            if (wall < entry * 0.995 && wall > tp1) { tp1 = wall; mtfCapped = true; }
+                        }
+                    }
+
+                    const risk = Math.max(Math.abs(entry - sl), 1e-9);
+                    const rr1 = Math.abs(tp1 - entry) / risk;
+                    const rr2 = Math.abs(tp2 - entry) / risk;
+                    plan = {
+                        dir, entry, sl, tp1, tp2, rr1, rr2, mtfCapped,
+                        lowRR: rr2 < 1.5,
+                        slPct: ((sl - entry) / entry) * 100,
+                        tp1Pct: ((tp1 - entry) / entry) * 100,
+                        tp2Pct: ((tp2 - entry) / entry) * 100
+                    };
+                }
+
                 const patScore = pat ? pat.score : 0;
                 const cdlScore = candle.score;
                 let totalScore = pat ? Math.max(0, Math.min(100, patScore + cdlScore + rsiScore + mtfMod + benchMod)) : 0;
 
-                // Kapanmamış Mum Koruması veya Düşük R:R skoru "Yüksek Güven" (75+) üstüne çıkarmaz
                 const isPreliminary = Boolean(pat && pat.isPreliminaryBreakout);
                 if (isPreliminary) totalScore = Math.min(totalScore, 68);
                 if (plan && plan.lowRR) totalScore = Math.min(totalScore, 64);
@@ -919,18 +2179,332 @@
                 renderCharts();
                 updateUI();
             }
-// ... existing code ... -->
-                // Güven Skoru
-                $('totalScoreVal').textContent = a.totalScore;
-                $('scorePatVal').textContent = `${a.patScore}/35`;
-                $('scoreCdlVal').textContent = `${a.cdlScore}/35`;
-                $('scoreRsiVal').textContent = `${a.rsiScore}/30`;
-                $('scoreMtfVal').textContent = a.mtfMod > 0 ? `+${a.mtfMod}` : `${a.mtfMod}`;
-                $('scoreMtfVal').className = a.mtfMod > 0 ? 'text-emerald-400' : a.mtfMod < 0 ? 'text-rose-400' : 'text-slate-400';
-                $('scoreBenchVal').textContent = a.benchMod > 0 ? `+${a.benchMod}` : `${a.benchMod}`;
-                $('scoreBenchVal').className = a.benchMod > 0 ? 'text-emerald-400' : a.benchMod < 0 ? 'text-rose-400' : 'text-slate-400';
-                $('totalScoreBar').style.width = `${a.totalScore}%`;
-                $('totalScoreBar').className = `h-full rounded-full transition-all duration-300 ${a.totalScore >= 75 ? 'bg-emerald-400' : a.totalScore >= 50 ? 'bg-amber-400' : 'bg-rose-400'}`;
+
+            // =====================================================================
+            // GRAFİK MOTORU (PİKSEL HİZALI FİYAT + RSI + SENKRON İMLEÇ)
+            // =====================================================================
+            function initCharts() {
+                const LWC = window.LightweightCharts;
+                if (!LWC) throw new Error('LightweightCharts bulunamadı.');
+                const pEl = $('priceChartContainer'), rEl = $('rsiChartContainer');
+                pEl.innerHTML = ''; rEl.innerHTML = '';
+
+                const baseOpts = {
+                    layout: { background: { color: '#0b1120' }, textColor: '#94a3b8', fontFamily: 'JetBrains Mono, monospace', fontSize: 11 },
+                    grid: { vertLines: { color: 'rgba(30,41,59,0.55)' }, horzLines: { color: 'rgba(30,41,59,0.55)' } },
+                    crosshair: { mode: LWC.CrosshairMode.Normal },
+                    rightPriceScale: { borderColor: '#1e293b', minimumWidth: 88 },
+                    timeScale: { borderColor: '#1e293b', timeVisible: true, secondsVisible: false }
+                };
+
+                state.priceChart = LWC.createChart(pEl, {
+                    ...baseOpts,
+                    width: pEl.clientWidth || 640,
+                    height: pEl.clientHeight || 420,
+                    rightPriceScale: {
+                        borderColor: '#1e293b',
+                        minimumWidth: 88,
+                        mode: state.scaleMode === 'log' ? LWC.PriceScaleMode.Logarithmic : LWC.PriceScaleMode.Normal,
+                        scaleMargins: { top: 0.08, bottom: 0.22 }
+                    }
+                });
+
+                state.rsiChart = LWC.createChart(rEl, {
+                    ...baseOpts,
+                    width: rEl.clientWidth || 640,
+                    height: rEl.clientHeight || 165,
+                    rightPriceScale: { borderColor: '#1e293b', minimumWidth: 88, scaleMargins: { top: 0.1, bottom: 0.1 } }
+                });
+
+                state.candleSeries = state.priceChart.addCandlestickSeries({
+                    upColor: '#10b981', downColor: '#f43f5e',
+                    borderUpColor: '#10b981', borderDownColor: '#f43f5e',
+                    wickUpColor: '#10b981', wickDownColor: '#f43f5e'
+                });
+
+                // Hacim serisi gizli ayrı ölçekte (sağ eksen genişliğini bozmaz)
+                state.volSeries = state.priceChart.addHistogramSeries({
+                    priceFormat: { type: 'volume' },
+                    priceScaleId: '',
+                    lastValueVisible: false,
+                    priceLineVisible: false
+                });
+                state.priceChart.priceScale('').applyOptions({ scaleMargins: { top: 0.80, bottom: 0 }, visible: false });
+
+                state.ema50Series = state.priceChart.addLineSeries({ color: '#38bdf8', lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false });
+                state.ema200Series = state.priceChart.addLineSeries({ color: '#f59e0b', lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false });
+
+                state.rsiSeries = state.rsiChart.addLineSeries({ color: '#a855f7', lineWidth: 2, priceLineVisible: false });
+                state.rsiSeries.createPriceLine({ price: 70, color: 'rgba(244,63,94,0.6)', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: '70' });
+                state.rsiSeries.createPriceLine({ price: 50, color: 'rgba(148,163,184,0.45)', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: '50' });
+                state.rsiSeries.createPriceLine({ price: 30, color: 'rgba(16,185,129,0.6)', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: '30' });
+
+                // Zaman ölçeği 1:1 senkronizasyonu
+                state.priceChart.timeScale().subscribeVisibleLogicalRangeChange(range => {
+                    if (state.isSyncingRange || !range) return;
+                    state.isSyncingRange = true;
+                    try { state.rsiChart.timeScale().setVisibleLogicalRange(range); } catch (e) {}
+                    state.isSyncingRange = false;
+                });
+                state.rsiChart.timeScale().subscribeVisibleLogicalRangeChange(range => {
+                    if (state.isSyncingRange || !range) return;
+                    state.isSyncingRange = true;
+                    try { state.priceChart.timeScale().setVisibleLogicalRange(range); } catch (e) {}
+                    state.isSyncingRange = false;
+                });
+
+                // Senkronize Crosshair + HUD OHLCV
+                state.priceChart.subscribeCrosshairMove(param => {
+                    if (!param || !param.time) return;
+                    const bar = state.bars.find(b => b.time === param.time);
+                    if (bar) updateHudOhlcv(bar);
+                    if (state.analysis && state.analysis.rsiByTime) {
+                        const rv = state.analysis.rsiByTime.get(param.time);
+                        if (Number.isFinite(rv)) {
+                            $('rsiHudVal').textContent = rv.toFixed(2);
+                            try { state.rsiChart.setCrosshairPosition(rv, param.time, state.rsiSeries); } catch (e) {}
+                        }
+                    }
+                });
+
+                // Manuel 4 Nokta Tıklama
+                state.priceChart.subscribeClick(param => {
+                    if (state.mode !== 'manual' || !param || !param.time || !state.bars.length) return;
+                    const idx = state.bars.findIndex(b => b.time === param.time);
+                    if (idx < 0) return;
+                    const b = state.bars[idx];
+                    const step = state.manualPoints.length;
+                    if (step >= 4) return;
+                    const price = step < 2 ? b.high : b.low;
+                    state.manualPoints.push({ idx, time: b.time, price });
+                    updateManualBanner();
+                    runAnalysis();
+                });
+
+                // Responsive Resize
+                const ro = new ResizeObserver(() => {
+                    if (state.priceChart && pEl.clientWidth > 0) state.priceChart.applyOptions({ width: pEl.clientWidth, height: pEl.clientHeight });
+                    if (state.rsiChart && rEl.clientWidth > 0) state.rsiChart.applyOptions({ width: rEl.clientWidth, height: rEl.clientHeight });
+                });
+                ro.observe(pEl);
+                ro.observe(rEl);
+            }
+
+            function clearOverlays() {
+                state.priceOverlays.forEach(s => { try { state.priceChart.removeSeries(s); } catch (e) {} });
+                state.priceOverlays = [];
+                state.priceLines.forEach(l => { try { state.candleSeries.removePriceLine(l); } catch (e) {} });
+                state.priceLines = [];
+                state.rsiOverlays.forEach(s => { try { state.rsiChart.removeSeries(s); } catch (e) {} });
+                state.rsiOverlays = [];
+            }
+
+            function fitAllCharts() {
+                if (!state.priceChart || !state.rsiChart) return;
+                requestAnimationFrame(() => {
+                    try {
+                        state.priceChart.timeScale().fitContent();
+                        const r = state.priceChart.timeScale().getVisibleLogicalRange();
+                        if (r) state.rsiChart.timeScale().setVisibleLogicalRange(r);
+                    } catch (e) {}
+                });
+            }
+
+            function renderCharts() {
+                if (!state.priceChart || !state.bars.length || !state.analysis) return;
+                const bars = state.bars, a = state.analysis, n = bars.length;
+                const isLog = state.scaleMode === 'log';
+                clearOverlays();
+
+                state.candleSeries.setData(bars.map(b => ({ time: b.time, open: b.open, high: b.high, low: b.low, close: b.close })));
+                state.volSeries.setData(bars.map(b => ({
+                    time: b.time, value: b.volume,
+                    color: b.close >= b.open ? 'rgba(16,185,129,0.28)' : 'rgba(244,63,94,0.28)'
+                })));
+
+                if ($('chkEma').checked) {
+                    state.ema50Series.setData(bars.map((b, i) => Number.isFinite(a.ema50[i]) ? { time: b.time, value: a.ema50[i] } : { time: b.time }));
+                    state.ema200Series.setData(bars.map((b, i) => Number.isFinite(a.ema200[i]) ? { time: b.time, value: a.ema200[i] } : { time: b.time }));
+                } else {
+                    state.ema50Series.setData([]); state.ema200Series.setData([]);
+                }
+
+                state.rsiSeries.setData(a.rsi.rsiData);
+
+                const markers = [];
+
+                // Trend Çizgileri (U1'den ve L1'den başlar — boşluğa uzatma yok)
+                if ($('chkTrend').checked && a.pat) {
+                    const p = a.pat;
+                    const uLine = state.priceChart.addLineSeries({ color: '#f43f5e', lineWidth: 2, priceLineVisible: false, lastValueVisible: false });
+                    const uPts = [];
+                    for (let i = p.u1.idx; i < n; i++) uPts.push({ time: bars[i].time, value: lineValAt(p.u1, p.u2, i, isLog) });
+                    uLine.setData(uPts);
+                    state.priceOverlays.push(uLine);
+
+                    const lLine = state.priceChart.addLineSeries({ color: '#10b981', lineWidth: 2, priceLineVisible: false, lastValueVisible: false });
+                    const lPts = [];
+                    for (let i = p.l1.idx; i < n; i++) lPts.push({ time: bars[i].time, value: lineValAt(p.l1, p.l2, i, isLog) });
+                    lLine.setData(lPts);
+                    state.priceOverlays.push(lLine);
+
+                    markers.push(
+                        { time: p.u1.time, position: 'aboveBar', color: '#f43f5e', shape: 'circle', text: 'U1' },
+                        { time: p.u2.time, position: 'aboveBar', color: '#f43f5e', shape: 'circle', text: 'U2' },
+                        { time: p.l1.time, position: 'belowBar', color: '#10b981', shape: 'circle', text: 'L1' },
+                        { time: p.l2.time, position: 'belowBar', color: '#10b981', shape: 'circle', text: 'L2' }
+                    );
+
+                    if (p.retestConfirmed && p.retestIdx !== null) {
+                        markers.push({
+                            time: bars[p.retestIdx].time,
+                            position: p.breakoutDir === 'bull' ? 'belowBar' : 'aboveBar',
+                            color: '#38bdf8',
+                            shape: p.breakoutDir === 'bull' ? 'arrowUp' : 'arrowDown',
+                            text: 'Retest ✓'
+                        });
+                    }
+                }
+
+                // Manuel noktalar (4'e ulaşmadan önce)
+                if (state.mode === 'manual' && state.manualPoints.length < 4) {
+                    const lbls = ['U1', 'U2', 'L1', 'L2'];
+                    state.manualPoints.forEach((pt, idx) => {
+                        markers.push({
+                            time: pt.time,
+                            position: idx < 2 ? 'aboveBar' : 'belowBar',
+                            color: idx < 2 ? '#f43f5e' : '#10b981',
+                            shape: 'circle',
+                            text: lbls[idx]
+                        });
+                    });
+                }
+
+                // Mum Teyit İşareti
+                if ($('chkCandle').checked && a.candle && a.candle.found && Number.isFinite(a.candle.idx)) {
+                    const cb = bars[a.candle.idx];
+                    markers.push({
+                        time: cb.time,
+                        position: a.candle.dir === 'bull' ? 'belowBar' : 'aboveBar',
+                        color: a.candle.dir === 'bull' ? '#10b981' : '#f43f5e',
+                        shape: a.candle.dir === 'bull' ? 'arrowUp' : 'arrowDown',
+                        text: a.candle.name
+                    });
+                }
+
+                markers.sort((x, y) => x.time - y.time);
+                state.candleSeries.setMarkers(markers);
+
+                // RSI Uyumsuzluk Çizgileri
+                const rsiMarkers = [];
+                if ($('chkRsiDiv').checked && a.rsi.divConnectors.length) {
+                    a.rsi.divConnectors.forEach(dc => {
+                        const col = dc.dir === 'bull' ? '#10b981' : '#f43f5e';
+                        const rLine = state.rsiChart.addLineSeries({ color: col, lineWidth: 2, lineStyle: 2, priceLineVisible: false, lastValueVisible: false });
+                        rLine.setData([{ time: dc.a.time, value: dc.a.rsi }, { time: dc.b.time, value: dc.b.rsi }]);
+                        state.rsiOverlays.push(rLine);
+
+                        const pLine = state.priceChart.addLineSeries({ color: col, lineWidth: 1.5, lineStyle: 2, priceLineVisible: false, lastValueVisible: false });
+                        pLine.setData([{ time: dc.a.time, value: dc.a.price }, { time: dc.b.time, value: dc.b.price }]);
+                        state.priceOverlays.push(pLine);
+
+                        rsiMarkers.push({
+                            time: dc.b.time,
+                            position: dc.dir === 'bull' ? 'belowBar' : 'aboveBar',
+                            color: col,
+                            shape: dc.dir === 'bull' ? 'arrowUp' : 'arrowDown',
+                            text: dc.label
+                        });
+                    });
+                }
+                state.rsiSeries.setMarkers(rsiMarkers);
+
+                // MTF Duvarları
+                if ($('chkMtfWalls').checked && state.mtfData) {
+                    const u = state.mtfData.upperTf.toUpperCase();
+                    if (state.mtfData.nearestRes) {
+                        state.priceLines.push(state.candleSeries.createPriceLine({
+                            price: state.mtfData.nearestRes, color: '#f43f5e', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: `MTF Direnç (${u})`
+                        }));
+                    }
+                    if (state.mtfData.nearestSup) {
+                        state.priceLines.push(state.candleSeries.createPriceLine({
+                            price: state.mtfData.nearestSup, color: '#10b981', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: `MTF Destek (${u})`
+                        }));
+                    }
+                }
+
+                // Giriş / SL / TP1 / TP2 Çizgileri
+                if ($('chkPlan').checked && a.plan) {
+                    const pl = a.plan;
+                    state.priceLines.push(
+                        state.candleSeries.createPriceLine({ price: pl.entry, color: '#38bdf8', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: 'GİRİŞ' }),
+                        state.candleSeries.createPriceLine({ price: pl.sl, color: '#f43f5e', lineWidth: 2, lineStyle: 2, axisLabelVisible: true, title: 'STOP-LOSS' }),
+                        state.candleSeries.createPriceLine({ price: pl.tp1, color: '#10b981', lineWidth: 2, lineStyle: 2, axisLabelVisible: true, title: 'TP1' }),
+                        state.candleSeries.createPriceLine({ price: pl.tp2, color: '#a855f7', lineWidth: 2, lineStyle: 2, axisLabelVisible: true, title: 'TP2' })
+                    );
+                }
+            }
+
+            // =====================================================================
+            // ARAYÜZ (HUD + SAĞ RAPOR KARTLARI) GÜNCELLEME
+            // =====================================================================
+            function updateHudOhlcv(b) {
+                const el = $('hudOhlcv');
+                if (!el || !b) return;
+                const col = b.close >= b.open ? 'text-emerald-400' : 'text-rose-400';
+                el.innerHTML = `
+                    <span>A: <b class="${col}">${fmtPrice(b.open)}</b></span>
+                    <span>Y: <b class="${col}">${fmtPrice(b.high)}</b></span>
+                    <span>D: <b class="${col}">${fmtPrice(b.low)}</b></span>
+                    <span>K: <b class="${col}">${fmtPrice(b.close)}</b></span>
+                    <span>H: <b class="text-slate-200">${fmtVol(b.volume)}</b></span>`;
+            }
+
+            function updateUI() {
+                const a = state.analysis, bars = state.bars;
+                if (!a || !bars.length) return;
+                const n = bars.length, last = bars[n - 1];
+                const intraday = state.timeframe === '15m' || state.timeframe === '1h' || state.timeframe === '4h';
+
+                $('hudSymbol').textContent = state.symbol;
+                $('hudTf').textContent = state.timeframe.toUpperCase();
+                $('hudScaleBadge').textContent = state.scaleMode.toUpperCase();
+                $('hudAtrBadge').textContent = `ATR: ${fmtPrice(a.lastAtr)}`;
+                updateHudOhlcv(last);
+                updateCurFavButtons();
+
+                const patTxt = a.pat ? `${a.pat.barCount} Bar` : 'Yok';
+                $('hudBarInfoBadge').textContent = `${n} Bar • Formasyon: ${patTxt} • ${fmtDate(bars[0].time, intraday)} - ${fmtDate(last.time, intraday)}`;
+
+                $('rsiHudPeriod').textContent = state.rsiPeriod;
+                $('rsiHudVal').textContent = Number.isFinite(a.rsi.lastRSI) ? a.rsi.lastRSI.toFixed(2) : '-';
+                $('rsiHudZone').textContent = a.rsi.zoneLabel;
+                $('rsiHudZone').className = `px-1.5 py-0.5 rounded text-[10px] bg-card border border-borderc ${a.rsi.zoneCls}`;
+
+                // MTF Kartı
+                const upTf = getUpperTf(state.timeframe).toUpperCase();
+                $('mtfCardTitle').textContent = `Üst Zaman Dilimi (${upTf})`;
+                if (!$('chkMtf').checked) {
+                    $('mtfTrendBadge').textContent = 'KAPALI';
+                    $('mtfTrendBadge').className = 'text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-card text-slate-400 border border-borderc';
+                    $('mtfEmaVal').textContent = '- / -'; $('mtfRsiVal').textContent = '-'; $('mtfResVal').textContent = '-'; $('mtfSupVal').textContent = '-';
+                } else if (state.mtfData) {
+                    const m = state.mtfData;
+                    $('mtfTrendBadge').textContent = m.trend;
+                    $('mtfTrendBadge').className = `text-[10px] font-mono font-bold px-2 py-0.5 rounded-md border ${
+                        m.trend === 'BOĞA' ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35' :
+                        m.trend === 'AYI' ? 'bg-rose-500/15 text-rose-300 border-rose-500/35' :
+                        'bg-card text-slate-400 border-borderc'
+                    }`;
+                    $('mtfEmaVal').textContent = `${fmtPrice(m.e50)} / ${fmtPrice(m.e200)}`;
+                    $('mtfRsiVal').textContent = Number.isFinite(m.rsi) ? m.rsi.toFixed(1) : '-';
+                    $('mtfResVal').textContent = m.nearestRes ? fmtPrice(m.nearestRes) : 'Açık';
+                    $('mtfSupVal').textContent = m.nearestSup ? fmtPrice(m.nearestSup) : 'Açık';
+                } else {
+                    $('mtfTrendBadge').textContent = state.activeSource === 'CSV' ? 'CSV' : 'YÜKLENİYOR';
+                    $('mtfEmaVal').textContent = '- / -'; $('mtfRsiVal').textContent = '-'; $('mtfResVal').textContent = '-'; $('mtfSupVal').textContent = '-';
+                }
 
                 // Lider Endeks Rüzgarı Kartı
                 const bd = state.benchData;
@@ -967,7 +2541,19 @@
                     $('benchImpactText').textContent = state.activeSource === 'CSV' ? 'CSV modunda endeks verisi devre dışıdır.' : 'Lider endeks verisi çekiliyor...';
                 }
 
-                // Paket 1 + Paket 2 Kalkan Rozetleri
+                // Birleşik Güven Skoru
+                $('totalScoreVal').textContent = a.totalScore;
+                $('scorePatVal').textContent = `${a.patScore}/35`;
+                $('scoreCdlVal').textContent = `${a.cdlScore}/35`;
+                $('scoreRsiVal').textContent = `${a.rsiScore}/30`;
+                $('scoreMtfVal').textContent = a.mtfMod > 0 ? `+${a.mtfMod}` : `${a.mtfMod}`;
+                $('scoreMtfVal').className = a.mtfMod > 0 ? 'text-emerald-400' : a.mtfMod < 0 ? 'text-rose-400' : 'text-slate-400';
+                $('scoreBenchVal').textContent = a.benchMod > 0 ? `+${a.benchMod}` : `${a.benchMod}`;
+                $('scoreBenchVal').className = a.benchMod > 0 ? 'text-emerald-400' : a.benchMod < 0 ? 'text-rose-400' : 'text-slate-400';
+                $('totalScoreBar').style.width = `${a.totalScore}%`;
+                $('totalScoreBar').className = `h-full rounded-full transition-all duration-300 ${a.totalScore >= 75 ? 'bg-emerald-400' : a.totalScore >= 50 ? 'bg-amber-400' : 'bg-rose-400'}`;
+
+                // Kalkan Rozetleri
                 const badges = [];
                 if (a.isPreliminary) badges.push('<span class="text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/40">⏳ Ön Sinyal (Mum Kapanmadı)</span>');
                 if (a.pat && a.pat.retestConfirmed) badges.push('<span class="text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-300 border border-sky-500/40">✓ Retest Onaylı</span>');
@@ -977,7 +2563,105 @@
                 if (a.pat && a.pat.isWeakBreakout) badges.push('<span class="text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-rose-500/15 text-rose-300 border border-rose-500/40">⚠ Cılız Kırılım</span>');
                 if (a.plan && a.plan.lowRR) badges.push('<span class="text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-rose-500/15 text-rose-300 border border-rose-500/40">⚠ Düşük R:R (<1.5)</span>');
                 $('shieldBadgesRow').innerHTML = badges.join('');
-// ... existing code ... -->
+
+                const vBadge = $('verdictBadge'), vBox = $('verdictNoticeBox');
+                if (!a.pat) {
+                    vBadge.textContent = 'PAS GEÇ / FORMASYON YOK';
+                    vBadge.className = 'text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-card border border-borderc text-slate-400';
+                    vBox.className = 'mt-2 p-2.5 rounded-xl border bg-card border-borderc text-xs text-slate-300 leading-snug';
+                    vBox.textContent = state.mode === 'manual'
+                        ? 'Grafik üzerinde 4 nokta (U1, U2, L1, L2) seçerek manuel formasyonunuzu teyit edin.'
+                        : 'Sıkı gövde ihlali, Apex ve örtüşme kurallarını geçen temiz bir sıkışma bulunamadı. Pivot hassasiyetini değiştirebilir veya Manuel 4 Nokta kullanabilirsiniz.';
+                } else if (a.totalScore >= 75) {
+                    vBadge.textContent = 'YÜKSEK GÜVEN';
+                    vBadge.className = 'text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/40 text-emerald-300';
+                    vBox.className = 'mt-2 p-2.5 rounded-xl border bg-emerald-500/10 border-emerald-500/35 text-xs text-emerald-200 leading-snug';
+                    vBox.textContent = `✓ Katmanlar uyumlu (${a.pat.name} + ${a.candle.name} + RSI/MTF). İşlem planındaki Yapısal+ATR SL ve TP1/TP2 seviyeleri değerlendirilebilir.`;
+                } else if (a.totalScore >= 50) {
+                    vBadge.textContent = a.isPreliminary ? 'ÖN SİNYAL (BEKLE)' : 'ORTA GÜVEN / EK ONAY';
+                    vBadge.className = 'text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/40 text-amber-300';
+                    vBox.className = 'mt-2 p-2.5 rounded-xl border bg-amber-500/10 border-amber-500/35 text-xs text-amber-200 leading-snug';
+                    vBox.textContent = a.isPreliminary
+                        ? '⏳ Kırılım henüz kapanmamış canlı mumda oluştu. Sahte kırılım riskine karşı mum kapanışını bekleyin.'
+                        : 'Formasyon geçerli ancak kırılım hacmi, R:R oranı, MTF veya Endeks Rüzgarı katmanlarından biri tam onay vermiyor.';
+                } else {
+                    vBadge.textContent = 'ZAYIF / ÇELİŞKİLİ';
+                    vBadge.className = 'text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-rose-500/15 border border-rose-500/40 text-rose-300';
+                    vBox.className = 'mt-2 p-2.5 rounded-xl border bg-rose-500/10 border-rose-500/35 text-xs text-rose-200 leading-snug';
+                    vBox.textContent = a.conflict
+                        ? '⚠ Fiyat yönü ile RSI uyumsuzluğu çelişiyor; sahte kırılım riski yüksek.'
+                        : 'Üst zaman dilimi veya endeks rüzgarı ters yönde / teyit zayıf. İşlemden kaçının.';
+                }
+
+                // 1. Fiyat Formasyonu Kartı
+                const patHelp = $('activePatternHelpBtn');
+                if (a.pat) {
+                    $('patternStatusBadge').textContent = a.pat.breakoutDir ? 'Kırılım Var' : 'Sıkışma';
+                    $('patternStatusBadge').className = `text-[11px] font-semibold px-2 py-0.5 rounded-full border ${a.pat.breakoutDir ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35' : 'bg-sky-500/15 text-sky-300 border-sky-500/35'}`;
+                    $('patternNameText').textContent = a.pat.name;
+                    patHelp.dataset.concept = a.pat.conceptKey;
+                    patHelp.classList.remove('hidden');
+                    $('patternBiasBadge').textContent = a.pat.bias;
+                    $('patternMetricsLine').textContent = `Kalite: %${a.pat.quality} • Örtüşme: %${a.pat.overlapPct} • Temas: Üst ${a.pat.upperTouch} / Alt ${a.pat.lowerTouch} • İhlal: G${a.pat.bodyBreach}/F${a.pat.wickBreach} • Hacim Daralması: %${a.pat.volContractPct}`;
+                    $('patternShieldLine').textContent = `Squeeze: ${a.squeeze.isSqueeze ? 'Aktif (%' + a.squeeze.pct + ')' : 'Normal (%' + a.squeeze.pct + ')'} • Kırılım Gücü: ${a.pat.breakoutDir ? a.pat.breakoutAtrRatio.toFixed(2) + 'x ATR' : '-'} • Retest: ${a.pat.retestConfirmed ? 'Onaylı ✓' : 'Yok'}`;
+                    $('patResPrice').textContent = fmtPrice(a.pat.curRes);
+                    $('patSupPrice').textContent = fmtPrice(a.pat.curSup);
+                } else {
+                    $('patternStatusBadge').textContent = 'Pas Geç';
+                    $('patternStatusBadge').className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-card text-slate-400 border border-borderc';
+                    $('patternNameText').textContent = state.mode === 'manual' ? '4 Nokta Seçimi Bekleniyor' : 'Temiz Formasyon Yok';
+                    patHelp.classList.add('hidden');
+                    $('patternBiasBadge').textContent = 'NÖTR';
+                    $('patternMetricsLine').textContent = 'Kalite: %0 • Örtüşme: - • Temas: - • İhlal: G0/F0';
+                    $('patternShieldLine').textContent = `Squeeze: ${a.squeeze.isSqueeze ? 'Aktif (%' + a.squeeze.pct + ')' : 'Normal (%' + a.squeeze.pct + ')'} • Kırılım Gücü: - • Retest: -`;
+                    $('patResPrice').textContent = '-'; $('patSupPrice').textContent = '-';
+                }
+
+                // 2. Mum & Hacim Teyidi Kartı
+                $('candleStatusBadge').textContent = a.candle.found ? 'Teyit Alındı' : 'Bekleniyor';
+                $('candleStatusBadge').className = `text-[11px] font-semibold px-2 py-0.5 rounded-full border ${a.candle.found ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35' : 'bg-card text-slate-400 border-borderc'}`;
+                $('candleNameText').textContent = a.candle.name;
+                $('candleVolBadge').textContent = a.candle.found ? `${a.candle.volRatio.toFixed(2)}x Hacim` : 'Hacim: -';
+                $('candleDescText').textContent = a.candle.desc;
+
+                // 3. RSI Kartı
+                $('rsiCardValBadge').textContent = Number.isFinite(a.rsi.lastRSI) ? `RSI: ${a.rsi.lastRSI.toFixed(1)}` : 'RSI: -';
+                $('rsiZoneText').textContent = a.rsi.zoneLabel;
+                $('rsiZoneText').className = `font-semibold block mt-0.5 ${a.rsi.zoneCls}`;
+                $('rsiMom50Text').textContent = Number.isFinite(a.rsi.lastRSI) ? (a.rsi.lastRSI >= 50 ? '50 Üstü Boğa' : '50 Altı Ayı') : '-';
+                $('rsiSignalsList').innerHTML = a.rsi.signals.length
+                    ? a.rsi.signals.map(s => `
+                        <div class="p-2 rounded-xl border text-[11px] ${s.dir === 'bull' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200' : 'bg-rose-500/10 border-rose-500/30 text-rose-200'}">
+                            <div class="font-bold">${s.title}</div>
+                            <div class="opacity-85 mt-0.5">${s.desc}</div>
+                        </div>`).join('')
+                    : '<div class="text-[11px] text-slate-400 text-center py-2.5 bg-appbg/60 rounded-xl border border-borderc/60">Görüş hattı temiz aktif RSI uyumsuzluğu yok.</div>';
+
+                // 4. İşlem Planı Kartı
+                const guardBox = $('planGuardNotice');
+                if (a.plan) {
+                    const pl = a.plan;
+                    $('planDirBadge').textContent = pl.dir === 'bull' ? 'LONG' : 'SHORT';
+                    $('planDirBadge').className = `font-mono text-[11px] font-bold px-2.5 py-0.5 rounded-md border ${pl.dir === 'bull' ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35' : 'bg-rose-500/15 text-rose-300 border-rose-500/35'}`;
+                    $('planEntryVal').textContent = fmtPrice(pl.entry);
+                    $('planAtrInfo').textContent = `ATR(14): ${fmtPrice(a.lastAtr)}`;
+                    $('planSlVal').textContent = fmtPrice(pl.sl);
+                    $('planSlPct').textContent = `${pl.slPct >= 0 ? '+' : ''}${pl.slPct.toFixed(2)}%`;
+                    $('planTp1Val').textContent = fmtPrice(pl.tp1);
+                    $('planTp1Pct').textContent = `${pl.tp1Pct >= 0 ? '+' : ''}${pl.tp1Pct.toFixed(2)}%`;
+                    $('planRr1Val').textContent = `R:R 1:${pl.rr1.toFixed(2)}`;
+                    $('planTp2Val').textContent = fmtPrice(pl.tp2);
+                    $('planTp2Pct').textContent = `${pl.tp2Pct >= 0 ? '+' : ''}${pl.tp2Pct.toFixed(2)}%`;
+                    $('planRr2Val').textContent = `R:R 1:${pl.rr2.toFixed(2)}`;
+
+                    const notes = [];
+                    if (pl.lowRR) notes.push('⚠ Risk/Ödül oranı 1:1.5 altında; profesyonel kurala göre bu kurulumda risk yüksek.');
+                    if (pl.mtfCapped) notes.push('ℹ Hedef, önünde yer alan yakın MTF Direnç/Destek duvarına göre otomatik sınırlandı.');
+                    if (notes.length) {
+                        guardBox.textContent = notes.join(' ');
+                        guardBox.className = `mt-2 p-2 rounded-xl border text-[11px] leading-snug ${pl.lowRR ? 'bg-rose-500/10 border-rose-500/35 text-rose-200' : 'bg-sky-500/10 border-sky-500/35 text-sky-200'}`;
+                        guardBox.classList.remove('hidden');
+                    } else guardBox.classList.add('hidden');
                 } else {
                     $('planDirBadge').textContent = 'BEKLE';
                     $('planDirBadge').className = 'font-mono text-[11px] font-bold px-2.5 py-0.5 rounded-md bg-card text-slate-400 border border-borderc';
@@ -988,7 +2672,7 @@
                     guardBox.classList.add('hidden');
                 }
 
-                // 5. Mini Backtest Karnesi (300 Bar)
+                // 5. Mini Backtest Karnesi
                 const bt = a.backtest;
                 if (bt && bt.total > 0) {
                     $('btWinRateBadge').textContent = bt.closed > 0 ? `İsabet: %${bt.winRate}` : 'Açık İşlem';
@@ -1036,7 +2720,114 @@
                     $('btTradesList').innerHTML = '<div class="text-slate-400 text-center py-2.5 bg-appbg/60 rounded-xl border border-borderc/60">Son 300 barda sıkı filtreleri geçen geçmiş kırılım bulunamadı.</div>';
                 }
             }
-// ... existing code ... -->
+
+            // =====================================================================
+            // AKILLI SESSİZ CANLI GÜNCELLEME & GERİ SAYIM
+            // =====================================================================
+            function stopAutoRefresh() {
+                clearTimeout(state.refreshTimer);
+                clearInterval(state.countdownTimer);
+                state.refreshTimer = null;
+                state.countdownTimer = null;
+            }
+
+            function updateLiveBadge() {
+                const badge = $('liveSourceBadge');
+                if (!badge) return;
+                if (state.activeSource === 'CSV') {
+                    badge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-slate-400"></span><span>CSV (Sabit)</span>';
+                    return;
+                }
+                if (state.isSilentRefreshing) {
+                    badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-sky-400 animate-ping"></span><span>${state.activeSource} • Güncelleniyor...</span>`;
+                    return;
+                }
+                const rem = Math.max(0, Math.ceil((state.nextRefreshAt - Date.now()) / 1000));
+                badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span><span>${state.activeSource} • ${rem}sn</span>`;
+            }
+
+            function scheduleAutoRefresh() {
+                stopAutoRefresh();
+                if (state.activeSource === 'CSV') { updateLiveBadge(); return; }
+                const intervalMs = state.activeSource === 'Binance' ? REFRESH_MS_CRYPTO : REFRESH_MS_YAHOO;
+                state.nextRefreshAt = Date.now() + intervalMs;
+                updateLiveBadge();
+
+                state.countdownTimer = setInterval(updateLiveBadge, 1000);
+                state.refreshTimer = setTimeout(async () => {
+                    if (document.hidden || state.activeSource === 'CSV') return;
+                    await silentRefresh();
+                }, intervalMs);
+            }
+
+            async function silentRefresh() {
+                if (state.isSilentRefreshing || state.activeSource === 'CSV' || !state.bars.length) return;
+                state.isSilentRefreshing = true;
+                updateLiveBadge();
+                const seq = state.loadSeq;
+                const prevRange = state.priceChart ? state.priceChart.timeScale().getVisibleLogicalRange() : null;
+                try {
+                    const src = resolveSource(state.symbol);
+                    const bars = await fetchBars(src, state.symbol, state.timeframe);
+                    if (seq !== state.loadSeq) return;
+                    state.bars = bars;
+                    state.lastUpdatedTs = Date.now();
+                    runAnalysis();
+                    if (prevRange && state.priceChart && state.rsiChart) {
+                        requestAnimationFrame(() => {
+                            try {
+                                state.priceChart.timeScale().setVisibleLogicalRange(prevRange);
+                                state.rsiChart.timeScale().setVisibleLogicalRange(prevRange);
+                            } catch (e) {}
+                        });
+                    }
+                } catch (e) {} finally {
+                    state.isSilentRefreshing = false;
+                    if (seq === state.loadSeq) scheduleAutoRefresh();
+                }
+            }
+
+            // =====================================================================
+            // ANA YÜKLEME AKIŞI
+            // =====================================================================
+            async function loadSymbol(sym, tf) {
+                const clean = (sym || state.symbol || 'BTCUSDT').toUpperCase().trim();
+                const t = tf || state.timeframe;
+                state.symbol = clean;
+                state.timeframe = t;
+                $('symbolInput').value = clean;
+                $('acDropdown').classList.add('hidden');
+                state.manualPoints = [];
+                updateManualBanner();
+                renderFavoritesBar();
+                updateCurFavButtons();
+
+                document.querySelectorAll('.tf-btn').forEach(btn => {
+                    const act = btn.dataset.tf === t;
+                    btn.className = `tf-btn px-2.5 py-1.5 text-xs font-mono rounded-lg transition ${act ? 'font-bold bg-sky-400 text-slate-950' : 'font-semibold text-slate-400 hover:text-white'}`;
+                });
+
+                const seq = ++state.loadSeq;
+                stopAutoRefresh();
+                $('chartErrorOverlay').classList.add('hidden');
+                $('chartLoaderText').textContent = `${clean} (${t.toUpperCase()}) verisi çekiliyor...`;
+                $('chartLoaderOverlay').classList.remove('hidden');
+
+                const src = resolveSource(clean);
+                const label = src === 'binance' ? 'Binance' : 'Worker / Yahoo';
+                let bars;
+                try {
+                    bars = await fetchBars(src, clean, t);
+                } catch (err) {
+                    if (seq !== state.loadSeq) return;
+                    $('chartLoaderOverlay').classList.add('hidden');
+                    $('chartErrorTitle').textContent = 'Piyasa Verisi Alınamadı';
+                    $('chartErrorMsg').textContent = (err && err.message) || String(err);
+                    $('chartErrorOverlay').classList.remove('hidden');
+                    return;
+                }
+                if (seq !== state.loadSeq) return;
+
                 try {
                     state.bars = bars;
                     state.hasVolume = bars.some(b => b.volume > 0);
@@ -1057,9 +2848,10 @@
                     return;
                 }
 
+                // Arka planda MTF + Lider Endeks verileri
                 const extraTasks = [];
                 if ($('chkMtf').checked) {
-                    const upTf = getUpperTf(tf);
+                    const upTf = getUpperTf(t);
                     extraTasks.push(
                         fetchMtfCached(src, clean, upTf)
                             .then(mtfBars => {
@@ -1075,7 +2867,7 @@
                         state.benchData = analyzeBenchmark(bars, spec, true);
                     } else {
                         extraTasks.push(
-                            fetchBenchmarkCached(spec, tf)
+                            fetchBenchmarkCached(spec, t)
                                 .then(bBars => {
                                     if (seq !== state.loadSeq) return;
                                     state.benchData = analyzeBenchmark(bBars, spec, false);
@@ -1091,7 +2883,168 @@
                     runAnalysis();
                 }
             }
-// ... existing code ... -->
+
+            // =====================================================================
+            // CSV YÜKLEYİCİ
+            // =====================================================================
+            function handleCsvUpload(file) {
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = () => {
+                    try {
+                        const lines = String(reader.result || '').trim().split(/\r?\n/);
+                        const bars = [];
+                        for (let i = 1; i < lines.length; i++) {
+                            const cols = lines[i].split(/[;,]/).map(s => s.trim());
+                            if (cols.length < 5) continue;
+                            const ts = Number.isFinite(Number(cols[0]))
+                                ? (Number(cols[0]) > 1e12 ? Math.floor(Number(cols[0]) / 1000) : Math.floor(Number(cols[0])))
+                                : Math.floor(Date.parse(cols[0]) / 1000);
+                            const o = Number(cols[1]), h = Number(cols[2]), l = Number(cols[3]), c = Number(cols[4]);
+                            const v = Number(cols[5]) || 0;
+                            if (Number.isFinite(ts) && Number.isFinite(o) && Number.isFinite(h) && Number.isFinite(l) && Number.isFinite(c) && c > 0) {
+                                bars.push({ time: ts, open: o, high: h, low: l, close: c, volume: v });
+                            }
+                        }
+                        bars.sort((a, b) => a.time - b.time);
+                        if (bars.length < 25) throw new Error('CSV içinde en az 25 geçerli OHLC satırı bulunmalıdır.');
+                        stopAutoRefresh();
+                        state.symbol = file.name.replace(/\.[^.]+$/, '').toUpperCase().slice(0, 14);
+                        state.bars = bars.slice(-300);
+                        state.activeSource = 'CSV';
+                        state.mtfData = null;
+                        state.benchData = null;
+                        $('hudSource').textContent = 'CSV';
+                        $('chartErrorOverlay').classList.add('hidden');
+                        updateLiveBadge();
+                        runAnalysis();
+                        fitAllCharts();
+                        showToast(`CSV yüklendi (${state.bars.length} bar).`);
+                    } catch (err) {
+                        showToast(err.message || 'CSV okunamadı.', 'err');
+                    }
+                };
+                reader.readAsText(file);
+            }
+
+            // =====================================================================
+            // MODALLAR, REHBER, WORKER TEST & OLAY BAĞLAYICILARI
+            // =====================================================================
+            function updateWorkerUi() {
+                const ok = Boolean(state.workerUrl);
+                $('workerStatusDot').className = `w-2 h-2 rounded-full ${ok ? 'bg-emerald-400' : 'bg-amber-400'}`;
+                $('workerStatusText').textContent = ok ? 'Worker Aktif' : 'Worker Ayarla';
+                $('workerUrlInput').value = state.workerUrl;
+                $('workerCodePreview').textContent = WORKER_CODE;
+            }
+
+            async function testWorkerConnection() {
+                const url = $('workerUrlInput').value.trim().replace(/\/+$/, '');
+                const st = $('workerTestStatus');
+                if (!url) {
+                    st.textContent = 'Önce geçerli bir HTTPS Worker adresi girin.';
+                    st.className = 'p-2.5 rounded-xl border text-xs bg-amber-500/10 border-amber-500/35 text-amber-200';
+                    st.classList.remove('hidden');
+                    return;
+                }
+                st.textContent = 'AAPL grafiği ve /search bağlantısı test ediliyor...';
+                st.className = 'p-2.5 rounded-xl border text-xs bg-card border-borderc text-sky-300';
+                st.classList.remove('hidden');
+                try {
+                    const prev = state.workerUrl;
+                    state.workerUrl = url;
+                    const bars = await fetchYahooBars('AAPL', '1d', '2mo');
+                    let searchOk = false;
+                    try {
+                        const sr = await fetchWithTimeout(`${url}/search?q=nvidia`, 5000);
+                        if (sr.ok) {
+                            const sj = await sr.json();
+                            searchOk = Array.isArray(sj.quotes) && sj.quotes.length > 0;
+                        }
+                    } catch (e) {}
+                    state.workerUrl = prev;
+                    st.textContent = `✓ Bağlantı başarılı! AAPL: ${bars.length} mum çekildi • Global Arama (/search): ${searchOk ? 'Aktif ✓' : 'Eski Worker kodu (Kodu Kopyala ile güncelleyin)'}`;
+                    st.className = 'p-2.5 rounded-xl border text-xs bg-emerald-500/10 border-emerald-500/35 text-emerald-200';
+                } catch (err) {
+                    st.textContent = `✕ Bağlantı hatası: ${(err && err.message) || err}`;
+                    st.className = 'p-2.5 rounded-xl border text-xs bg-rose-500/10 border-rose-500/35 text-rose-200';
+                }
+            }
+
+            function openConceptModal(key) {
+                const c = CONCEPTS[key];
+                if (!c) return;
+                $('conceptCatBadge').textContent = c.category;
+                $('conceptTitle').textContent = c.title;
+                $('conceptNedir').textContent = c.nedir;
+                $('conceptNeSoyler').textContent = c.neSoyler;
+                $('conceptNasil').textContent = c.nasil;
+                $('conceptModal').classList.remove('hidden');
+            }
+
+            function renderGlossaryTabs() {
+                $('glossaryCatTabs').innerHTML = GLOSSARY_CATS.map(cat => `
+                    <button type="button" data-gcat="${cat}" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
+                        state.glossaryCat === cat ? 'bg-sky-400 text-slate-950 border-sky-400' : 'bg-card text-slate-300 border-borderc hover:text-white'
+                    }">${cat}</button>`).join('');
+            }
+
+            function renderGlossaryList() {
+                const q = normTr($('glossarySearchInput').value).trim();
+                const items = Object.entries(CONCEPTS).filter(([, c]) => {
+                    if (state.glossaryCat !== 'Tümü' && c.category !== state.glossaryCat) return false;
+                    if (!q) return true;
+                    return normTr(`${c.title} ${c.category} ${c.nedir} ${c.neSoyler} ${c.nasil}`).includes(q);
+                });
+                $('glossaryListContainer').innerHTML = items.length ? items.map(([, c]) => `
+                    <div class="bg-card border border-borderc rounded-xl p-3.5 space-y-1.5 text-xs">
+                        <div class="flex items-center justify-between gap-2">
+                            <h4 class="font-bold text-white">${c.title}</h4>
+                            <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-appbg border border-borderc text-sky-300">${c.category}</span>
+                        </div>
+                        <p class="text-slate-300"><b class="text-sky-400">Nedir:</b> ${c.nedir}</p>
+                        <p class="text-slate-300"><b class="text-emerald-400">Ne Söyler:</b> ${c.neSoyler}</p>
+                        <p class="text-slate-300 whitespace-pre-line"><b class="text-amber-400">Kullanım:</b> ${c.nasil}</p>
+                    </div>`).join('')
+                    : '<div class="text-center text-slate-400 py-8 text-xs">Aramanızla eşleşen kavram bulunamadı.</div>';
+            }
+
+            function updateManualBanner() {
+                const b = $('manualBanner');
+                if (state.mode !== 'manual') { b.classList.add('hidden'); return; }
+                b.classList.remove('hidden');
+                const steps = [
+                    '1/4: Üst direnç için 1. tepeye (U1) tıklayın.',
+                    '2/4: Üst direnç için 2. tepeye (U2) tıklayın.',
+                    '3/4: Alt destek için 1. dibe (L1) tıklayın.',
+                    '4/4: Alt destek için 2. dibe (L2) tıklayın.',
+                    '✓ 4 nokta tamamlandı — formasyon analiz edildi.'
+                ];
+                $('manualStepText').textContent = steps[Math.min(4, state.manualPoints.length)];
+            }
+
+            function setScaleMode(mode) {
+                state.scaleMode = mode;
+                try { localStorage.setItem(STORAGE_SCALE_KEY, mode); } catch (e) {}
+                $('scaleLogBtn').className = `px-2.5 py-1.5 text-xs font-mono rounded-lg transition ${mode === 'log' ? 'font-bold bg-sky-400 text-slate-950' : 'font-semibold text-slate-400 hover:text-white'}`;
+                $('scaleLinBtn').className = `px-2.5 py-1.5 text-xs font-mono rounded-lg transition ${mode === 'lin' ? 'font-bold bg-sky-400 text-slate-950' : 'font-semibold text-slate-400 hover:text-white'}`;
+                if (state.priceChart && window.LightweightCharts) {
+                    state.priceChart.priceScale('right').applyOptions({
+                        mode: mode === 'log' ? window.LightweightCharts.PriceScaleMode.Logarithmic : window.LightweightCharts.PriceScaleMode.Normal
+                    });
+                }
+                if (state.bars.length) runAnalysis();
+            }
+
+            function setMode(m) {
+                state.mode = m;
+                state.manualPoints = [];
+                $('modeAutoBtn').className = `px-2.5 py-1.5 text-xs font-semibold rounded-lg flex items-center gap-1.5 transition ${m === 'auto' ? 'bg-card text-white border border-borderc' : 'text-slate-400 hover:text-white'}`;
+                $('modeManualBtn').className = `px-2.5 py-1.5 text-xs font-semibold rounded-lg flex items-center gap-1.5 transition ${m === 'manual' ? 'bg-card text-white border border-borderc' : 'text-slate-400 hover:text-white'}`;
+                updateManualBanner();
+                if (state.bars.length) runAnalysis();
+            }
+
             async function onMtfToggle() {
                 if (!state.bars.length) return;
                 if ($('chkMtf').checked && !state.mtfData && state.activeSource !== 'CSV') {
@@ -1119,12 +3072,214 @@
                 }
                 runAnalysis();
             }
-// ... existing code ... -->
-                const pivInp = $('pivotSlider'); if (pivInp) pivInp.addEventListener('input', onParamsChanged);
-                const rsiInp = $('rsiPeriodInput'); if (rsiInp) rsiInp.addEventListener('change', onParamsChanged);
-                const mtfChk = $('chkMtf'); if (mtfChk) mtfChk.addEventListener('change', onMtfToggle);
-                const benchChk = $('chkBench'); if (benchChk) benchChk.addEventListener('change', onBenchToggle);
-// ... existing code ... -->
+
+            function bindEvents() {
+                $('scanBtn').addEventListener('click', () => loadSymbol($('symbolInput').value, state.timeframe));
+                $('sourceSelect').addEventListener('change', e => { state.sourceMode = e.target.value; loadSymbol(state.symbol, state.timeframe); });
+                $('liveSourceBadge').addEventListener('click', () => silentRefresh());
+                $('fitChartsBtn').addEventListener('click', fitAllCharts);
+                $('retryLoadBtn').addEventListener('click', () => loadSymbol(state.symbol, state.timeframe));
+                $('errWorkerBtn').addEventListener('click', () => $('workerModal').classList.remove('hidden'));
+                $('errCsvBtn').addEventListener('click', () => $('csvFileInput').click());
+
+                // Zaman dilimi butonları
+                document.querySelectorAll('.tf-btn').forEach(btn => {
+                    btn.addEventListener('click', () => loadSymbol(state.symbol, btn.dataset.tf));
+                });
+
+                // Ölçek & Mod
+                $('scaleLogBtn').addEventListener('click', () => setScaleMode('log'));
+                $('scaleLinBtn').addEventListener('click', () => setScaleMode('lin'));
+                $('modeAutoBtn').addEventListener('click', () => setMode('auto'));
+                $('modeManualBtn').addEventListener('click', () => setMode('manual'));
+                $('undoManualBtn').addEventListener('click', () => { state.manualPoints.pop(); updateManualBanner(); runAnalysis(); });
+                $('clearManualBtn').addEventListener('click', () => { state.manualPoints = []; updateManualBanner(); runAnalysis(); });
+
+                // Arama & Autocomplete
+                const symInp = $('symbolInput');
+                symInp.addEventListener('input', e => triggerAutocomplete(e.target.value));
+                symInp.addEventListener('focus', e => triggerAutocomplete(e.target.value));
+                symInp.addEventListener('keydown', e => {
+                    if (e.key === 'Enter') {
+                        e.preventDefault();
+                        if (state.acIndex >= 0 && state.acItems[state.acIndex]) loadSymbol(state.acItems[state.acIndex].symbol, state.timeframe);
+                        else loadSymbol(symInp.value, state.timeframe);
+                    } else if (e.key === 'ArrowDown' && state.acItems.length) {
+                        e.preventDefault();
+                        state.acIndex = (state.acIndex + 1) % state.acItems.length;
+                    } else if (e.key === 'ArrowUp' && state.acItems.length) {
+                        e.preventDefault();
+                        state.acIndex = (state.acIndex - 1 + state.acItems.length) % state.acItems.length;
+                    } else if (e.key === 'Escape') {
+                        $('acDropdown').classList.add('hidden');
+                    }
+                });
+                $('acList').addEventListener('click', e => {
+                    const favBtn = e.target.closest('[data-ac-fav]');
+                    if (favBtn) {
+                        e.stopPropagation();
+                        toggleFavorite(favBtn.dataset.acFav);
+                        renderAc(state.acItems, '');
+                        return;
+                    }
+                    const row = e.target.closest('[data-ac-idx]');
+                    if (row) {
+                        const it = state.acItems[Number(row.dataset.acIdx)];
+                        if (it) loadSymbol(it.symbol, state.timeframe);
+                    }
+                });
+                document.addEventListener('click', e => {
+                    if (!e.target.closest('#acDropdown') && e.target !== symInp) $('acDropdown').classList.add('hidden');
+                });
+
+                // Favoriler
+                $('favoritesBarList').addEventListener('click', e => {
+                    const btn = e.target.closest('[data-fav-sym]');
+                    if (btn) loadSymbol(btn.dataset.favSym, state.timeframe);
+                });
+                $('toggleCurFavBtn').addEventListener('click', () => toggleFavorite(state.symbol));
+                $('hudFavStarBtn').addEventListener('click', () => toggleFavorite(state.symbol));
+                $('openFavModalBtn').addEventListener('click', () => { renderFavModalList(); $('favModal').classList.remove('hidden'); });
+                $('closeFavModalBtn').addEventListener('click', () => $('favModal').classList.add('hidden'));
+                $('favModalAddBtn').addEventListener('click', () => {
+                    const v = $('favModalAddInput').value.toUpperCase().trim();
+                    if (!v) return;
+                    if (!isFav(v)) { state.favorites.push(v); saveFavorites(); }
+                    $('favModalAddInput').value = '';
+                });
+                $('favModalListContainer').addEventListener('click', e => {
+                    const openBtn = e.target.closest('[data-fav-open]');
+                    if (openBtn) { $('favModal').classList.add('hidden'); loadSymbol(openBtn.dataset.favOpen, state.timeframe); return; }
+                    const delBtn = e.target.closest('[data-fav-del]');
+                    if (delBtn) { toggleFavorite(delBtn.dataset.favDel); return; }
+                    const upBtn = e.target.closest('[data-fav-up]');
+                    if (upBtn) {
+                        const i = Number(upBtn.dataset.favUp);
+                        if (i > 0) { [state.favorites[i - 1], state.favorites[i]] = [state.favorites[i], state.favorites[i - 1]]; saveFavorites(); }
+                        return;
+                    }
+                    const dnBtn = e.target.closest('[data-fav-down]');
+                    if (dnBtn) {
+                        const i = Number(dnBtn.dataset.favDown);
+                        if (i < state.favorites.length - 1) { [state.favorites[i + 1], state.favorites[i]] = [state.favorites[i], state.favorites[i + 1]]; saveFavorites(); }
+                    }
+                });
+                $('copyFavShareLinkBtn').addEventListener('click', () => {
+                    const u = new URL(window.location.href);
+                    if (state.workerUrl) u.searchParams.set('worker', state.workerUrl);
+                    u.searchParams.set('fav', state.favorites.join(','));
+                    copyText(u.toString());
+                });
+                $('resetDefaultFavBtn').addEventListener('click', () => { state.favorites = [...DEFAULT_FAVORITES]; saveFavorites(); showToast('Favoriler varsayılana sıfırlandı.'); });
+
+                // CSV
+                $('csvFileInput').addEventListener('change', e => { handleCsvUpload(e.target.files[0]); e.target.value = ''; });
+
+                // Parametreler & Checkboxlar
+                $('pivotSlider').addEventListener('input', e => {
+                    state.pivotN = Number(e.target.value) || 5;
+                    $('pivotValText').textContent = state.pivotN;
+                    if (state.bars.length) runAnalysis();
+                });
+                $('rsiPeriodInput').addEventListener('change', e => {
+                    state.rsiPeriod = Math.max(5, Math.min(30, Number(e.target.value) || 14));
+                    e.target.value = state.rsiPeriod;
+                    if (state.bars.length) runAnalysis();
+                });
+                document.querySelectorAll('.chart-opt-chk').forEach(chk => chk.addEventListener('change', () => { if (state.bars.length) runAnalysis(); }));
+                $('chkMtf').addEventListener('change', onMtfToggle);
+                $('chkBench').addEventListener('change', onBenchToggle);
+
+                // Worker Modalı
+                $('openWorkerBtn').addEventListener('click', () => { updateWorkerUi(); $('workerTestStatus').classList.add('hidden'); $('workerModal').classList.remove('hidden'); });
+                $('closeWorkerBtn').addEventListener('click', () => $('workerModal').classList.add('hidden'));
+                $('workerTestBtn').addEventListener('click', testWorkerConnection);
+                $('saveWorkerBtn').addEventListener('click', () => {
+                    const v = $('workerUrlInput').value.trim().replace(/\/+$/, '');
+                    state.workerUrl = v;
+                    try { localStorage.setItem(STORAGE_WORKER_KEY, v); } catch (e) {}
+                    updateWorkerUi();
+                    $('workerModal').classList.add('hidden');
+                    showToast('Worker adresi kaydedildi.');
+                });
+                $('clearWorkerBtn').addEventListener('click', () => {
+                    state.workerUrl = '';
+                    try { localStorage.removeItem(STORAGE_WORKER_KEY); } catch (e) {}
+                    updateWorkerUi();
+                    showToast('Worker adresi temizlendi.', 'warn');
+                });
+                $('copyWorkerCodeBtn').addEventListener('click', () => copyText(WORKER_CODE));
+
+                // Kavram (?) & Rehber Modalları
+                document.addEventListener('click', e => {
+                    const h = e.target.closest('[data-concept]');
+                    if (h && h.dataset.concept) openConceptModal(h.dataset.concept);
+                });
+                $('closeConceptTopBtn').addEventListener('click', () => $('conceptModal').classList.add('hidden'));
+                $('closeConceptBottomBtn').addEventListener('click', () => $('conceptModal').classList.add('hidden'));
+                $('openGlossaryFromConceptBtn').addEventListener('click', () => {
+                    $('conceptModal').classList.add('hidden');
+                    renderGlossaryTabs(); renderGlossaryList();
+                    $('glossaryModal').classList.remove('hidden');
+                });
+                $('openGlossaryBtn').addEventListener('click', () => { renderGlossaryTabs(); renderGlossaryList(); $('glossaryModal').classList.remove('hidden'); });
+                $('closeGlossaryBtn').addEventListener('click', () => $('glossaryModal').classList.add('hidden'));
+                $('glossarySearchInput').addEventListener('input', renderGlossaryList);
+                $('glossaryCatTabs').addEventListener('click', e => {
+                    const b = e.target.closest('[data-gcat]');
+                    if (b) { state.glossaryCat = b.dataset.gcat; renderGlossaryTabs(); renderGlossaryList(); }
+                });
+
+                // Arka plan sekme koruması
+                document.addEventListener('visibilitychange', () => {
+                    if (document.hidden) stopAutoRefresh();
+                    else if (state.bars.length && state.activeSource !== 'CSV') silentRefresh();
+                });
+            }
+
+            // =====================================================================
+            // BAŞLATMA
+            // =====================================================================
+            async function bootApp() {
+                try {
+                    // URL parametrelerinden ?worker=... ve ?fav=... otomatik al
+                    const params = new URLSearchParams(window.location.search);
+                    const urlW = (params.get('worker') || '').trim().replace(/\/+$/, '');
+                    if (urlW && urlW.startsWith('http')) {
+                        state.workerUrl = urlW;
+                        try { localStorage.setItem(STORAGE_WORKER_KEY, urlW); } catch (e) {}
+                    }
+                    loadFavorites();
+                    const urlFav = (params.get('fav') || '').trim();
+                    if (urlFav) {
+                        const arr = urlFav.split(',').map(x => x.toUpperCase().trim()).filter(Boolean);
+                        if (arr.length) {
+                            state.favorites = [...new Set(arr)];
+                            try { localStorage.setItem(STORAGE_FAV_KEY, JSON.stringify(state.favorites)); } catch (e) {}
+                        }
+                    }
+
+                    updateWorkerUi();
+                    renderFavoritesBar();
+                    updateCurFavButtons();
+                    bindEvents();
+                    setScaleMode(state.scaleMode);
+
+                    $('chartLoaderText').textContent = 'Grafik motoru yükleniyor...';
+                    $('chartLoaderOverlay').classList.remove('hidden');
+
+                    await loadLightweightChartsLib();
+                    initCharts();
+                    preloadBinanceCatalog();
+                    await loadSymbol('BTCUSDT', '1d');
+                } catch (err) {
+                    $('chartLoaderOverlay').classList.add('hidden');
+                    $('chartErrorTitle').textContent = 'Başlatma Hatası';
+                    $('chartErrorMsg').textContent = (err && err.message) || String(err);
+                    $('chartErrorOverlay').classList.remove('hidden');
+                }
+            }
+
             if (document.readyState === 'loading') {
                 document.addEventListener('DOMContentLoaded', bootApp);
             } else {
