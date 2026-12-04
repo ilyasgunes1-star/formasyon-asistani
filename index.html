@@ -68,10 +68,10 @@
                 <div class="flex items-center gap-2 flex-wrap min-w-0">
                     <h1 class="text-sm sm:text-base font-bold text-white tracking-tight truncate">Formasyon & Mum Teyit Asistanı</h1>
                     <span class="text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-purple-500/15 text-purple-300 border border-purple-500/35">RSI + MTF</span>
-                    <span id="liveSourceBadge" class="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/35 flex items-center gap-1.5" title="Akıllı sessiz canlı güncelleme aktif (Kripto 10sn • Hisse 30sn)">
+                    <button id="liveSourceBadge" type="button" class="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/35 flex items-center gap-1.5 tabular-nums hover:brightness-110 transition cursor-pointer" title="Akıllı sessiz canlı güncelleme geri sayımı (hemen yenilemek için tıklayın)">
                         <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
                         <span>Binance • 10sn</span>
-                    </span>
+                    </button>
                 </div>
             </div>
 
@@ -921,8 +921,10 @@
                 manualPoints: [],
                 analysis: null,
 
-                // Akıllı sessiz canlı güncelleme
+                // Akıllı sessiz canlı güncelleme + geri sayım
                 autoRefreshTimer: null,
+                countdownTimer: null,
+                nextRefreshAt: 0,
                 isRefreshing: false,
                 lastUpdatedTs: 0,
                 loadSeq: 0,
@@ -985,13 +987,8 @@
                 $('workerStatusText').textContent = ok ? 'Worker Bağlı' : 'Worker Ayarla';
             }
 
-            function fmtClock(ts) {
-                const d = new Date(ts || Date.now());
-                return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
-            }
-
             // =====================================================================
-            // AKILLI SESSİZ CANLI GÜNCELLEME (BİNANCE 10sn • YAHOO 30sn)
+            // AKILLI SESSİZ CANLI GÜNCELLEME + GERİ SAYIM (BİNANCE 10sn • YAHOO 30sn)
             // =====================================================================
             function getRefreshIntervalMs() {
                 if (state.activeSource === 'CSV') return 0;
@@ -1002,17 +999,26 @@
                 const badge = $('liveSourceBadge');
                 if (!badge) return;
                 if (state.activeSource === 'CSV') {
-                    badge.className = 'text-[10px] font-mono font-semibold px-2 py-0.5 rounded-md bg-slate-500/15 text-slate-300 border border-slate-500/35 flex items-center gap-1.5';
+                    badge.className = 'text-[10px] font-mono font-semibold px-2 py-0.5 rounded-md bg-slate-500/15 text-slate-300 border border-slate-500/35 flex items-center gap-1.5 tabular-nums';
                     badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-slate-400"></span><span>CSV (Sabit)</span>`;
                     return;
                 }
                 const isBin = resolveSource(state.symbol) === 'binance';
-                const secLabel = isBin ? '10sn' : '30sn';
-                const timeStr = state.lastUpdatedTs ? ` • ${fmtClock(state.lastUpdatedTs)}` : '';
                 badge.className = isBin
-                    ? 'text-[10px] font-mono font-semibold px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/35 flex items-center gap-1.5'
-                    : 'text-[10px] font-mono font-semibold px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-300 border border-sky-500/35 flex items-center gap-1.5';
-                badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full ${isBin ? 'bg-emerald-400' : 'bg-sky-400'} animate-pulse"></span><span>${state.activeSource} • ${secLabel}${timeStr}</span>`;
+                    ? 'text-[10px] font-mono font-semibold px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/35 flex items-center gap-1.5 tabular-nums hover:brightness-110 transition cursor-pointer'
+                    : 'text-[10px] font-mono font-semibold px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-300 border border-sky-500/35 flex items-center gap-1.5 tabular-nums hover:brightness-110 transition cursor-pointer';
+
+                if (state.isRefreshing) {
+                    badge.innerHTML = `<span class="w-2 h-2 border border-current border-t-transparent rounded-full animate-spin inline-block"></span><span>${state.activeSource} • Güncelleniyor...</span>`;
+                    return;
+                }
+
+                const defaultSec = Math.round(getRefreshIntervalMs() / 1000);
+                const remSec = state.nextRefreshAt > 0
+                    ? Math.max(1, Math.ceil((state.nextRefreshAt - Date.now()) / 1000))
+                    : defaultSec;
+
+                badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full ${isBin ? 'bg-emerald-400' : 'bg-sky-400'} animate-pulse"></span><span>${state.activeSource} • ${remSec}sn</span>`;
             }
 
             function stopAutoRefresh() {
@@ -1020,13 +1026,24 @@
                     clearTimeout(state.autoRefreshTimer);
                     state.autoRefreshTimer = null;
                 }
+                if (state.countdownTimer) {
+                    clearInterval(state.countdownTimer);
+                    state.countdownTimer = null;
+                }
+                state.nextRefreshAt = 0;
             }
 
             function scheduleAutoRefresh() {
                 stopAutoRefresh();
-                if (document.hidden || state.activeSource === 'CSV' || !state.bars.length) return;
+                if (document.hidden || state.activeSource === 'CSV' || !state.bars.length) {
+                    updateLiveBadge();
+                    return;
+                }
                 const ms = getRefreshIntervalMs();
                 if (!ms) return;
+                state.nextRefreshAt = Date.now() + ms;
+                updateLiveBadge();
+                state.countdownTimer = setInterval(updateLiveBadge, 1000);
                 state.autoRefreshTimer = setTimeout(() => { silentRefreshMarketData(); }, ms);
             }
 
@@ -1040,7 +1057,10 @@
                 const tf = state.timeframe;
                 const src = resolveSource(sym);
 
+                stopAutoRefresh();
                 state.isRefreshing = true;
+                updateLiveBadge();
+
                 try {
                     const freshBars = await fetchBars(src, sym, tf);
                     if (seq !== state.loadSeq || sym !== state.symbol || tf !== state.timeframe || !freshBars.length) return;
@@ -1066,7 +1086,6 @@
 
                     if (seq !== state.loadSeq) return;
                     runAnalysis();
-                    updateLiveBadge();
 
                     if (prevRange && state.priceChart && state.rsiChart) {
                         const diff = freshBars.length - prevLen;
@@ -2458,7 +2477,6 @@
                     state.activeSource = label;
                     state.lastUpdatedTs = Date.now();
                     $('hudSource').textContent = label;
-                    updateLiveBadge();
                     runAnalysis();
                     fitAllCharts();
                     $('chartLoaderOverlay').classList.add('hidden');
@@ -2702,6 +2720,11 @@
             }
 
             function bindEvents() {
+                bindClick('liveSourceBadge', () => {
+                    if (state.activeSource !== 'CSV' && !state.isRefreshing && state.bars.length) {
+                        silentRefreshMarketData();
+                    }
+                });
                 bindClick('openGlossaryBtn', () => openGlossaryModal('Tümü'));
                 bindClick('openWorkerBtn', openWorkerModal);
                 bindClick('scanBtn', handleScanSubmit);
