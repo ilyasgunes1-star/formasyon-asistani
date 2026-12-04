@@ -68,9 +68,9 @@
                 <div class="flex items-center gap-2 flex-wrap min-w-0">
                     <h1 class="text-sm sm:text-base font-bold text-white tracking-tight truncate">Formasyon & Mum Teyit Asistanı</h1>
                     <span class="text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-purple-500/15 text-purple-300 border border-purple-500/35">RSI + MTF</span>
-                    <span id="liveSourceBadge" class="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/35 flex items-center gap-1">
-                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-                        <span>Binance</span>
+                    <span id="liveSourceBadge" class="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/35 flex items-center gap-1.5" title="Akıllı sessiz canlı güncelleme aktif (Kripto 10sn • Hisse 30sn)">
+                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                        <span>Binance • 10sn</span>
                     </span>
                 </div>
             </div>
@@ -601,6 +601,8 @@
             const STORAGE_BINANCE_CAT_KEY = 'fta_binance_usdt_cat_v1';
             const BINANCE_CAT_TTL = 24 * 60 * 60 * 1000;
             const MTF_CACHE_TTL = 15 * 60 * 1000;
+            const REFRESH_MS_CRYPTO = 10000; // Binance: 10 sn
+            const REFRESH_MS_YAHOO = 30000;  // Yahoo / Worker: 30 sn
             const mtfCache = new Map();
             const $ = id => document.getElementById(id);
 
@@ -919,6 +921,12 @@
                 manualPoints: [],
                 analysis: null,
 
+                // Akıllı sessiz canlı güncelleme
+                autoRefreshTimer: null,
+                isRefreshing: false,
+                lastUpdatedTs: 0,
+                loadSeq: 0,
+
                 // Grafik nesneleri
                 priceChart: null,
                 rsiChart: null,
@@ -975,6 +983,109 @@
                 const ok = Boolean(getWorkerUrl());
                 $('workerStatusDot').className = `w-2 h-2 rounded-full ${ok ? 'bg-emerald-400' : 'bg-amber-400'}`;
                 $('workerStatusText').textContent = ok ? 'Worker Bağlı' : 'Worker Ayarla';
+            }
+
+            function fmtClock(ts) {
+                const d = new Date(ts || Date.now());
+                return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+            }
+
+            // =====================================================================
+            // AKILLI SESSİZ CANLI GÜNCELLEME (BİNANCE 10sn • YAHOO 30sn)
+            // =====================================================================
+            function getRefreshIntervalMs() {
+                if (state.activeSource === 'CSV') return 0;
+                return resolveSource(state.symbol) === 'binance' ? REFRESH_MS_CRYPTO : REFRESH_MS_YAHOO;
+            }
+
+            function updateLiveBadge() {
+                const badge = $('liveSourceBadge');
+                if (!badge) return;
+                if (state.activeSource === 'CSV') {
+                    badge.className = 'text-[10px] font-mono font-semibold px-2 py-0.5 rounded-md bg-slate-500/15 text-slate-300 border border-slate-500/35 flex items-center gap-1.5';
+                    badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-slate-400"></span><span>CSV (Sabit)</span>`;
+                    return;
+                }
+                const isBin = resolveSource(state.symbol) === 'binance';
+                const secLabel = isBin ? '10sn' : '30sn';
+                const timeStr = state.lastUpdatedTs ? ` • ${fmtClock(state.lastUpdatedTs)}` : '';
+                badge.className = isBin
+                    ? 'text-[10px] font-mono font-semibold px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/35 flex items-center gap-1.5'
+                    : 'text-[10px] font-mono font-semibold px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-300 border border-sky-500/35 flex items-center gap-1.5';
+                badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full ${isBin ? 'bg-emerald-400' : 'bg-sky-400'} animate-pulse"></span><span>${state.activeSource} • ${secLabel}${timeStr}</span>`;
+            }
+
+            function stopAutoRefresh() {
+                if (state.autoRefreshTimer) {
+                    clearTimeout(state.autoRefreshTimer);
+                    state.autoRefreshTimer = null;
+                }
+            }
+
+            function scheduleAutoRefresh() {
+                stopAutoRefresh();
+                if (document.hidden || state.activeSource === 'CSV' || !state.bars.length) return;
+                const ms = getRefreshIntervalMs();
+                if (!ms) return;
+                state.autoRefreshTimer = setTimeout(() => { silentRefreshMarketData(); }, ms);
+            }
+
+            async function silentRefreshMarketData() {
+                if (document.hidden || state.isRefreshing || state.activeSource === 'CSV' || !state.bars.length) {
+                    scheduleAutoRefresh();
+                    return;
+                }
+                const seq = state.loadSeq;
+                const sym = state.symbol;
+                const tf = state.timeframe;
+                const src = resolveSource(sym);
+
+                state.isRefreshing = true;
+                try {
+                    const freshBars = await fetchBars(src, sym, tf);
+                    if (seq !== state.loadSeq || sym !== state.symbol || tf !== state.timeframe || !freshBars.length) return;
+
+                    // Kullanıcının mevcut zoom/kaydırma aralığını koru
+                    const prevRange = state.priceChart ? state.priceChart.timeScale().getVisibleLogicalRange() : null;
+                    const prevLen = state.bars.length;
+
+                    state.bars = freshBars;
+                    state.hasVolume = freshBars.some(b => b.volume > 0);
+                    state.lastUpdatedTs = Date.now();
+
+                    // MTF önbelleği 15 dk dolduysa arka planda tazele
+                    if ($('chkMtf').checked) {
+                        const upTf = getUpperTf(tf);
+                        try {
+                            const mtfBars = await fetchMtfCached(src, sym, upTf);
+                            if (seq === state.loadSeq) {
+                                state.mtfData = analyzeMtf(mtfBars, freshBars[freshBars.length - 1].close, upTf);
+                            }
+                        } catch (e) {}
+                    }
+
+                    if (seq !== state.loadSeq) return;
+                    runAnalysis();
+                    updateLiveBadge();
+
+                    if (prevRange && state.priceChart && state.rsiChart) {
+                        const diff = freshBars.length - prevLen;
+                        const targetRange = diff > 0
+                            ? { from: prevRange.from + diff, to: prevRange.to + diff }
+                            : prevRange;
+                        requestAnimationFrame(() => {
+                            try {
+                                state.priceChart.timeScale().setVisibleLogicalRange(targetRange);
+                                state.rsiChart.timeScale().setVisibleLogicalRange(targetRange);
+                            } catch (e) {}
+                        });
+                    }
+                } catch (e) {
+                    // Arka plan yenileme hatasında mevcut grafiği ve ekranı bozma
+                } finally {
+                    state.isRefreshing = false;
+                    scheduleAutoRefresh();
+                }
             }
 
             // =====================================================================
@@ -2301,6 +2412,9 @@
             // ANA VERİ YÜKLEME AKIŞI
             // =====================================================================
             async function loadMarketData(sym, tf) {
+                const seq = ++state.loadSeq;
+                stopAutoRefresh();
+
                 const clean = (sym || 'BTCUSDT').trim().toUpperCase();
                 state.symbol = clean;
                 state.timeframe = tf;
@@ -2327,6 +2441,7 @@
                 try {
                     bars = await fetchBars(src, clean, tf);
                 } catch (err) {
+                    if (seq !== state.loadSeq) return;
                     $('chartLoaderOverlay').classList.add('hidden');
                     $('chartErrorTitle').textContent = err && err.code === 'NO_WORKER' ? 'Cloudflare Worker Gerekli' : 'Piyasa Verisi Alınamadı';
                     $('chartErrorMsg').textContent = (err && err.message) || 'Bağlantı hatası oluştu.';
@@ -2334,16 +2449,20 @@
                     return;
                 }
 
+                if (seq !== state.loadSeq) return;
+
                 try {
                     state.bars = bars;
                     state.hasVolume = bars.some(b => b.volume > 0);
                     state.mtfData = null;
                     state.activeSource = label;
+                    state.lastUpdatedTs = Date.now();
                     $('hudSource').textContent = label;
-                    $('liveSourceBadge').innerHTML = `<span class="w-1.5 h-1.5 rounded-full ${src === 'binance' ? 'bg-emerald-400' : 'bg-sky-400'}"></span><span>${label}</span>`;
+                    updateLiveBadge();
                     runAnalysis();
                     fitAllCharts();
                     $('chartLoaderOverlay').classList.add('hidden');
+                    scheduleAutoRefresh();
                 } catch (err) {
                     $('chartLoaderOverlay').classList.add('hidden');
                     $('chartErrorTitle').textContent = 'Grafik / Analiz Hatası';
@@ -2356,6 +2475,7 @@
                     const upTf = getUpperTf(tf);
                     try {
                         const mtfBars = await fetchMtfCached(src, clean, upTf);
+                        if (seq !== state.loadSeq) return;
                         state.mtfData = analyzeMtf(mtfBars, bars[bars.length - 1].close, upTf);
                         runAnalysis();
                     } catch (e) {}
@@ -2466,10 +2586,13 @@
                         }
                         const bars = sanitizeBars(out);
                         if (bars.length < 25) throw new Error('En az 25 geçerli bar gerekli.');
+                        state.loadSeq++;
+                        stopAutoRefresh();
                         state.bars = bars; state.hasVolume = bars.some(b => b.volume > 0);
                         state.symbol = f.name.replace(/\.[^.]+$/, '').toUpperCase().slice(0, 14);
                         state.activeSource = 'CSV'; state.mtfData = null;
                         $('hudSymbol').textContent = state.symbol; $('hudTf').textContent = 'CSV'; $('hudSource').textContent = 'CSV';
+                        updateLiveBadge();
                         $('chartErrorOverlay').classList.add('hidden');
                         runAnalysis(); fitAllCharts();
                         showToast(`${bars.length} bar CSV'den yüklendi.`);
@@ -2692,9 +2815,20 @@
                     const modal = $(id);
                     if (modal) modal.addEventListener('click', e => { if (e.target.id === id) modal.classList.add('hidden'); });
                 });
+
+                // Sekme arka plana alınınca oto-yenilemeyi durdur, dönünce tazele
+                document.addEventListener('visibilitychange', () => {
+                    if (document.hidden) {
+                        stopAutoRefresh();
+                    } else if (state.activeSource !== 'CSV' && state.bars.length) {
+                        const elapsed = Date.now() - state.lastUpdatedTs;
+                        if (elapsed >= getRefreshIntervalMs()) silentRefreshMarketData();
+                        else scheduleAutoRefresh();
+                    }
+                });
             }
 
-            // Global erişim yedeği (tüm aksiyonlar window üzerinden de erişilebilir)
+            // Global erişim yedeği
             Object.assign(window, {
                 handleScanSubmit, quickLoadSymbol, selectTimeframe, retryLastLoad,
                 setScaleMode, switchMode, undoManualPoint, clearManualPoints,
