@@ -923,6 +923,27 @@
                 neSoyler: 'Sırf 2 rastgele noktadan geçen kopuk çizgilerin %98 gibi şişirilmiş skor almasını engeller; yalnızca gerçek sıkışmaları geçirir.',
                 nasilKullanilir: 'Örtüşme %70+, toplam temas 5+ ve ihlal sayısı 0–1 olan formasyonlar en yüksek yapısal kaliteye sahiptir.'
             },
+            body_wick_breach: {
+                title: 'Gövde İhlali & Fitil Toleransı',
+                category: 'Fiyat Formasyonları & Ölçek',
+                nedir: 'U1–U2 ve L1–L2 dahil tüm formasyon boyunca mum gövdelerinin (Açılış/Kapanış) trend çizgisini kesmesini kesinlikle yasaklayan, fitillerde (High/Low) ise en fazla %4.5 yükseklik ve 2 temasla sınırlı likidite payı tanıyan filtredir.',
+                neSoyler: 'Mumların içinden geçen hayali trend çizgilerini otomatik eler; yalnızca fiyatın gerçekten saygı duyduğu dış teğet çizgilerini kabul eder.',
+                nasilKullanilir: 'Otomatik taramada gövde ihlali 0 olan yapılar seçilir. Kartta görünen İhlal: G0/F1 gibi ibareler çizginin ne kadar temiz olduğunu gösterir.'
+            },
+            apex_protection: {
+                title: 'Apex (Kesişim) Koruması',
+                category: 'Fiyat Formasyonları & Ölçek',
+                nedir: 'Üçgen veya takozun üst direnç ve alt destek çizgilerinin kesişip birbirini geçmesini (direnç <= destek) veya kırılım gelmeden kanalın %12\'den fazla daralmasını engelleyen güvenlik kuralıdır.',
+                neSoyler: 'Sıkışma enerjisi tükenmiş, süresi dolmuş ve testere piyasasına dönmüş formasyonların geç kırılım sinyali üretmesini önler.',
+                nasilKullanilir: 'Aktif ve kırılmamış bir formasyonda Güncel Direnç her zaman Güncel Destek\'in üzerinde kalır; apex geçmişse yapı otomatik elenir.'
+            },
+            line_of_sight: {
+                title: 'Görüş Hattı (Line-of-Sight)',
+                category: 'RSI & Üst Zaman Dilimi (MTF)',
+                nedir: 'RSI uyumsuzluğunda birleştirilen iki tepe veya iki dip arasında (5–50 bar penceresinde) başka bir RSI hareketinin ya da mum gövdesinin bağlantı çizgisini delmemesini zorunlu kılan kuraldır.',
+                neSoyler: 'Birbirinden kopuk, araya başka momentum dalgaları girmiş sahte uyumsuzlukları eler; hem yanlış onay puanını hem gereksiz çelişki cezasını önler.',
+                nasilKullanilir: 'Grafikte çizilen kesikli uyumsuzluk hatları artık yalnızca görüş hattı temiz olan güncel (son 35 bar) pivot çiftlerinden üretilir.'
+            },
             ascending_triangle: {
                 title: 'Yükselen Üçgen',
                 category: 'Fiyat Formasyonları & Ölçek',
@@ -1349,7 +1370,8 @@
                 priceLineVisible: false
             });
             state.priceChart.priceScale('').applyOptions({
-                scaleMargins: { top: 0.82, bottom: 0 }
+                scaleMargins: { top: 0.82, bottom: 0 },
+                visible: false
             });
 
             state.ema50Series = state.priceChart.addLineSeries({
@@ -1854,13 +1876,87 @@
             // Üst çizgi başlangıçta alt çizginin üstünde olmalı
             if (gapStart <= 0) return null;
 
-            // Çizgiler güncel fiyattan çok önce erken kesişip tersine dönmemeli
-            const preCheckIdx = Math.max(sharedStart + 1, endIdx - 3);
-            if (!isManual && (resLine.yAt(preCheckIdx) <= supLine.yAt(preCheckIdx))) return null;
+            // Kırılım Durumu Kontrolü (son 4 bar) — Apex korumasından önce kırılım indeksini belirle
+            let breakoutDir = null;
+            let breakoutIdx = -1;
+            for (let i = Math.max(sharedStart + 1, endIdx - 4); i <= endIdx; i++) {
+                const rP = resLine.priceAt(i);
+                const sP = supLine.priceAt(i);
+                if (rP > 0 && bars[i].close > rP * 1.003) {
+                    breakoutDir = 'LONG';
+                    breakoutIdx = i;
+                } else if (sP > 0 && bars[i].close < sP * 0.997) {
+                    breakoutDir = 'SHORT';
+                    breakoutIdx = i;
+                }
+            }
 
-            // Yakınsama (daralma) kontrolü: sağa doğru daralmalı
+            // APEX (KESİŞİM) KORUMASI:
+            // Kırılım öncesi değerlendirme barında çizgiler kesişmişse veya kanal %12 altına daralmışsa reddet
+            const preBreakoutIdx = breakoutIdx > 0 ? Math.max(sharedStart + 1, breakoutIdx - 1) : endIdx;
+            const preGap = resLine.yAt(preBreakoutIdx) - supLine.yAt(preBreakoutIdx);
+            const preCheckIdx = Math.max(sharedStart + 1, preBreakoutIdx - 1);
+            const prevGap = resLine.yAt(preCheckIdx) - supLine.yAt(preCheckIdx);
+
+            if (!isManual) {
+                if (preGap <= 0 || prevGap <= 0) return null;
+                // Kırılım yoksa güncel barda da üst çizgi alt çizginin üstünde ve en az %12 genişlikte olmalı
+                if (!breakoutDir && (gapEnd <= 0 || gapEnd < gapStart * 0.12)) return null;
+                // Kırılım varsa kırılım anından hemen önce kanal %12'nin altına inmiş olmamalı
+                if (breakoutDir && preGap < gapStart * 0.12) return null;
+            }
+
             // Yakınsama (daralma) veya Yatay Kanal kontrolü
-            const isConverging = gapEnd < gapStart * 0.96;
+            const isConverging = preGap < gapStart * 0.96;
+
+            // TAM ARALIK GÖVDE İHLALİ (KESİN) + KONTROLLÜ FİTİL TOLERANSI (%4.5 & MAX 2 FİTİL)
+            const avgPrice = (resP1.price + resP2.price + supP1.price + supP2.price) / 4;
+            const bodyEps = Math.max(gapStart * 0.004, state.scaleMode === 'log' ? 0.0025 : avgPrice * 0.0025);
+            const wickMaxTol = gapStart * 0.045;
+
+            let bodyViolations = 0;
+            let wickViolations = 0;
+
+            // Üst çizgi tam aralık kontrolü: U1 (resP1.idx) -> preBreakoutIdx (U1-U2 arası dahil!)
+            for (let i = resP1.idx; i <= preBreakoutIdx; i++) {
+                const lineY = resLine.yAt(i);
+                const bodyTopY = toY(Math.max(bars[i].open, bars[i].close));
+                const highY = toY(bars[i].high);
+
+                if (bodyTopY > lineY + bodyEps) {
+                    bodyViolations++;
+                    if (!isManual) return null; // Otomatik modda gövde ihlaline 0 tolerans!
+                } else if (highY > lineY + bodyEps) {
+                    if (highY - lineY > wickMaxTol) {
+                        if (!isManual) return null; // %4.5 üzeri fitil taşması kesin ret
+                        wickViolations++;
+                    } else {
+                        wickViolations++;
+                    }
+                }
+            }
+
+            // Alt çizgi tam aralık kontrolü: L1 (supP1.idx) -> preBreakoutIdx (L1-L2 arası dahil!)
+            for (let i = supP1.idx; i <= preBreakoutIdx; i++) {
+                const lineY = supLine.yAt(i);
+                const bodyBotY = toY(Math.min(bars[i].open, bars[i].close));
+                const lowY = toY(bars[i].low);
+
+                if (bodyBotY < lineY - bodyEps) {
+                    bodyViolations++;
+                    if (!isManual) return null; // Otomatik modda gövde ihlaline 0 tolerans!
+                } else if (lowY < lineY - bodyEps) {
+                    if (lineY - lowY > wickMaxTol) {
+                        if (!isManual) return null; // %4.5 üzeri fitil taşması kesin ret
+                        wickViolations++;
+                    } else {
+                        wickViolations++;
+                    }
+                }
+            }
+
+            if (!isManual && wickViolations > 2) return null;
+            const violations = bodyViolations + wickViolations;
 
             // Gerçek temasları say (her çizgi yalnızca kendi ilk pivotundan endIdx'e kadar taranır!)
             const minTouchGap = Math.max(2, Math.floor(N / 2));
@@ -1896,22 +1992,7 @@
             }
             supTouches = Math.max(2, supTouches);
 
-            // Gövde ihlallerini say (kırılım öncesi iç bölge: sharedStart .. endIdx - 3)
-            let violations = 0;
-            const violEnd = Math.max(sharedStart, endIdx - 3);
-            for (let i = sharedStart; i <= violEnd; i++) {
-                const rP = resLine.priceAt(i);
-                const sP = supLine.priceAt(i);
-                const c = bars[i].close;
-                if (rP > 0 && Math.log(c / rP) > 0.012) violations++;
-                else if (sP > 0 && Math.log(sP / c) > 0.012) violations++;
-            }
-
-            const maxAllowedViol = Math.max(2, Math.floor(sharedLen * 0.08));
-            if (!isManual && violations > maxAllowedViol) return null;
-
             // Eğim sınıflandırması (10 bar başına % değişim)
-            const avgPrice = (resP1.price + resP2.price + supP1.price + supP2.price) / 4;
             const resPct10 = state.scaleMode === 'log'
                 ? (Math.exp(resLine.slope * 10) - 1) * 100
                 : (resLine.slope * 10 / Math.max(avgPrice, 1e-9)) * 100;
@@ -1982,29 +2063,15 @@
             const extraTouches = Math.max(0, (resTouches + supTouches) - 4);
             const touchPts = Math.min(35, 15 + extraTouches * 5);
             // 3) Temizlik / ihlal skoru (0 - 20)
-            const cleanPts = Math.max(0, 20 - violations * 6);
+            const cleanPts = Math.max(0, 20 - bodyViolations * 10 - wickViolations * 4);
             // 4) Yakınsama & hacim daralması (0 - 15)
-            const convRatio = 1 - Math.max(0, gapEnd) / Math.max(gapStart, 1e-9);
+            const convRatio = 1 - Math.max(0, preGap) / Math.max(gapStart, 1e-9);
             const convPts = convRatio >= 0.15 && convRatio <= 0.88 ? 10 : (convRatio > 0.05 ? 6 : 2);
             const volPts = (volContractionPct != null && volContractionPct >= 10) ? 5 : (volContractionPct != null && volContractionPct > 0 ? 3 : 0);
             const qualityScore = Math.min(100, overlapPts + touchPts + cleanPts + convPts + volPts);
 
-            // Kırılım Durumu Kontrolü (son 4 bar)
             const currRes = resLine.priceAt(endIdx);
             const currSup = supLine.priceAt(endIdx);
-            let breakoutDir = null;
-            let breakoutIdx = -1;
-            for (let i = Math.max(sharedStart + 1, endIdx - 4); i <= endIdx; i++) {
-                const rP = resLine.priceAt(i);
-                const sP = supLine.priceAt(i);
-                if (rP > 0 && bars[i].close > rP * 1.003) {
-                    breakoutDir = 'LONG';
-                    breakoutIdx = i;
-                } else if (sP > 0 && bars[i].close < sP * 0.997) {
-                    breakoutDir = 'SHORT';
-                    breakoutIdx = i;
-                }
-            }
             const status = breakoutDir === 'LONG' ? 'Yukarı Kırılım' : (breakoutDir === 'SHORT' ? 'Aşağı Kırılım' : 'Sıkışma / Kırılım Bekleniyor');
 
             const resAtShared = resLine.priceAt(sharedStart);
@@ -2028,6 +2095,8 @@
                 resTouches,
                 supTouches,
                 violations,
+                bodyViolations,
+                wickViolations,
                 volContractionPct,
                 qualityScore,
                 currRes,
@@ -2198,33 +2267,46 @@
                 }
 
                 if (found) {
-                    // Kırılım yönü varsa uyumu kontrol et
-                    if (pattern.breakoutDir && found.dir !== pattern.breakoutDir) continue;
-                    const volBonus = volRatio != null ? (volRatio >= 1.5 ? 7 : (volRatio >= 1.15 ? 4 : -4)) : 2;
-                    const totalPts = Math.max(5, Math.min(35, found.strength + volBonus));
-                    best = {
+                    // Hacim katsayısı puanı (0 - 7) -> toplam 35 üzerinden
+                    let volPts = 3;
+                    if (volRatio != null) {
+                        if (volRatio >= 1.5) volPts = 7;
+                        else if (volRatio >= 1.2) volPts = 5;
+                        else if (volRatio >= 0.9) volPts = 3;
+                        else volPts = 1;
+                    }
+                    const score = Math.min(35, found.strength + volPts);
+                    const isBreakoutMatch = pattern.breakoutDir && found.dir === pattern.breakoutDir;
+                    const rank = score + (isBreakoutMatch ? 8 : 0) + (i - startScan);
+
+                    const cand = {
                         ...found,
                         idx: i,
                         time: c.time,
                         price: c.close,
                         stopPrice: found.dir === 'LONG' ? c.low : c.high,
                         volRatio,
-                        score: totalPts
+                        score,
+                        rank
                     };
+                    if (!best || cand.rank >= best.rank) {
+                        best = cand;
+                    }
                 }
             }
             return best;
         }
 
         // =====================================================================
-        // WILDER'S RSI(14) UYUMSUZLUK & FAILURE SWING MOTORU
+        // WILDER'S RSI ANALİZİ, GÖRÜŞ HATTI (LINE-OF-SIGHT) & FAILURE SWING
         // =====================================================================
-        function analyzeRSI(bars, period) {
+        function analyzeRSI(bars, period = 14) {
             const rsiArr = calcWilderRSI(bars, period);
-            // Lightweight Charts WhitespaceData kuralı: null/NaN ısınma barları STRICTLY sadece { time }
+
+            // WhitespaceData hizalaması: ilk ısınma barlarını { time } olarak koru
             const rsiData = bars.map((b, i) => {
                 const v = rsiArr[i];
-                return Number.isFinite(v) ? { time: b.time, value: Number(v.toFixed(2)) } : { time: b.time };
+                return Number.isFinite(v) ? { time: b.time, value: v } : { time: b.time };
             });
 
             let lastRSI = 50;
@@ -2237,15 +2319,24 @@
 
             let zoneLabel = 'Nötr';
             let zoneCls = 'text-muted';
-            if (lastRSI >= 70) { zoneLabel = 'Aşırı Alım'; zoneCls = 'text-bear'; }
-            else if (lastRSI <= 30) { zoneLabel = 'Aşırı Satım'; zoneCls = 'text-bull'; }
-            else if (lastRSI >= 50) { zoneLabel = 'Boğa Momentumu'; zoneCls = 'text-bull'; }
-            else { zoneLabel = 'Ayı Momentumu'; zoneCls = 'text-bear'; }
+            if (lastRSI >= 70) {
+                zoneLabel = 'Aşırı Alım';
+                zoneCls = 'text-bear';
+            } else if (lastRSI <= 30) {
+                zoneLabel = 'Aşırı Satım';
+                zoneCls = 'text-bull';
+            } else if (lastRSI >= 50) {
+                zoneLabel = 'Boğa Momentumu';
+                zoneCls = 'text-emerald-300';
+            } else {
+                zoneLabel = 'Ayı Momentumu';
+                zoneCls = 'text-rose-300';
+            }
 
             const signals = [];
             const divConnectors = [];
 
-            // Uyumsuzluk tespiti için onaylı pivotlar
+            // Uyumsuzluk tespiti için onaylı pivotlar + Görüş Hattı (Line-of-Sight) & 5-50 Bar Dalga Penceresi
             const divPivotN = Math.max(2, Math.min(state.pivotN, 5));
             const { highs, lows } = detectPivots(bars, divPivotN);
             const pHighs = highs
@@ -2255,66 +2346,113 @@
                 .filter(p => Number.isFinite(rsiArr[p.idx]))
                 .map(p => ({ ...p, rsi: rsiArr[p.idx] }));
 
-            // Pozitif & Gizli Pozitif Uyumsuzluk (Dipler)
-            if (pLows.length >= 2) {
-                const l2 = pLows[pLows.length - 1];
-                const l1 = pLows[pLows.length - 2];
-                if (l2.idx - l1.idx >= 5 && (bars.length - 1 - l2.idx) <= 22) {
+            // RSI & Fiyat Görüş Hattı (Line-of-Sight) doğrulayıcısı
+            function passesLineOfSight(p1, p2, isBearish) {
+                const span = p2.idx - p1.idx;
+                if (span < 5 || span > 50) return false;
+                const y1 = toY(p1.price);
+                const y2 = toY(p2.price);
+
+                for (let k = p1.idx + 1; k < p2.idx; k++) {
+                    const t = (k - p1.idx) / span;
+                    const rVal = rsiArr[k];
+                    if (Number.isFinite(rVal)) {
+                        const rLine = p1.rsi + t * (p2.rsi - p1.rsi);
+                        if (isBearish && rVal > rLine + 1.5) return false;
+                        if (!isBearish && rVal < rLine - 1.5) return false;
+                    }
+                    const pLine = fromY(y1 + t * (y2 - y1));
+                    if (isBearish) {
+                        const bodyTop = Math.max(bars[k].open, bars[k].close);
+                        if (bodyTop > pLine * 1.006) return false;
+                    } else {
+                        const bodyBot = Math.min(bars[k].open, bars[k].close);
+                        if (bodyBot < pLine * 0.994) return false;
+                    }
+                }
+                return true;
+            }
+
+            // Pozitif & Gizli Pozitif Uyumsuzluk (Dipler — son 35 bar içinde, 5-50 bar dalga penceresi)
+            const recentLows = pLows.slice(-5);
+            let bullDivFound = null;
+            for (let b = recentLows.length - 1; b >= 1 && !bullDivFound; b--) {
+                const l2 = recentLows[b];
+                if ((bars.length - 1 - l2.idx) > 35) break;
+                for (let a = b - 1; a >= 0; a--) {
+                    const l1 = recentLows[a];
+                    const span = l2.idx - l1.idx;
+                    if (span < 5) continue;
+                    if (span > 50) break;
+                    if (!passesLineOfSight(l1, l2, false)) continue;
+
                     if (l2.price < l1.price * 0.998 && l2.rsi > l1.rsi + 2.0) {
-                        const sig = {
+                        bullDivFound = {
                             type: 'Pozitif Uyumsuzluk',
                             shortLabel: 'Poz. Uyum.',
                             conceptKey: 'bullish_div',
                             dir: 'LONG',
-                            desc: `Fiyat yeni dip yaparken RSI ${l1.rsi.toFixed(1)} → ${l2.rsi.toFixed(1)} yükseldi; düşüş momentumu zayıflıyor.`,
+                            desc: `Fiyat yeni dip yaparken RSI ${l1.rsi.toFixed(1)} → ${l2.rsi.toFixed(1)} yükseldi (temiz görüş hattı); düşüş momentumu zayıflıyor.`,
                             p1: l1, p2: l2, color: '#10b981'
                         };
-                        signals.push(sig);
-                        divConnectors.push(sig);
+                        break;
                     } else if (l2.price > l1.price * 1.002 && l2.rsi < l1.rsi - 2.0) {
-                        const sig = {
+                        bullDivFound = {
                             type: 'Gizli Pozitif Uyumsuzluk',
                             shortLabel: 'Gizli Poz. Uyum.',
                             conceptKey: 'hidden_bull_div',
                             dir: 'LONG',
-                            desc: `Fiyat yükselen dip yaparken RSI geriledi (${l1.rsi.toFixed(1)} → ${l2.rsi.toFixed(1)}); yükseliş trendi devam sinyali.`,
+                            desc: `Fiyat yükselen dip yaparken RSI geriledi (${l1.rsi.toFixed(1)} → ${l2.rsi.toFixed(1)}); temiz görüş hattıyla yükseliş devam sinyali.`,
                             p1: l1, p2: l2, color: '#06b6d4'
                         };
-                        signals.push(sig);
-                        divConnectors.push(sig);
+                        break;
                     }
                 }
             }
+            if (bullDivFound) {
+                signals.push(bullDivFound);
+                divConnectors.push(bullDivFound);
+            }
 
-            // Negatif & Gizli Negatif Uyumsuzluk (Tepeler)
-            if (pHighs.length >= 2) {
-                const h2 = pHighs[pHighs.length - 1];
-                const h1 = pHighs[pHighs.length - 2];
-                if (h2.idx - h1.idx >= 5 && (bars.length - 1 - h2.idx) <= 22) {
+            // Negatif & Gizli Negatif Uyumsuzluk (Tepeler — son 35 bar içinde, 5-50 bar dalga penceresi)
+            const recentHighs = pHighs.slice(-5);
+            let bearDivFound = null;
+            for (let b = recentHighs.length - 1; b >= 1 && !bearDivFound; b--) {
+                const h2 = recentHighs[b];
+                if ((bars.length - 1 - h2.idx) > 35) break;
+                for (let a = b - 1; a >= 0; a--) {
+                    const h1 = recentHighs[a];
+                    const span = h2.idx - h1.idx;
+                    if (span < 5) continue;
+                    if (span > 50) break;
+                    if (!passesLineOfSight(h1, h2, true)) continue;
+
                     if (h2.price > h1.price * 1.002 && h2.rsi < h1.rsi - 2.0) {
-                        const sig = {
+                        bearDivFound = {
                             type: 'Negatif Uyumsuzluk',
                             shortLabel: 'Neg. Uyum.',
                             conceptKey: 'bearish_div',
                             dir: 'SHORT',
-                            desc: `Fiyat yeni tepe yaparken RSI ${h1.rsi.toFixed(1)} → ${h2.rsi.toFixed(1)} düştü; momentum yorulması.`,
+                            desc: `Fiyat yeni tepe yaparken RSI ${h1.rsi.toFixed(1)} → ${h2.rsi.toFixed(1)} düştü (temiz görüş hattı); momentum yorulması.`,
                             p1: h1, p2: h2, color: '#f43f5e'
                         };
-                        signals.push(sig);
-                        divConnectors.push(sig);
+                        break;
                     } else if (h2.price < h1.price * 0.998 && h2.rsi > h1.rsi + 2.0) {
-                        const sig = {
+                        bearDivFound = {
                             type: 'Gizli Negatif Uyumsuzluk',
                             shortLabel: 'Gizli Neg. Uyum.',
                             conceptKey: 'hidden_bear_div',
                             dir: 'SHORT',
-                            desc: `Fiyat alçalan tepe yaparken RSI yükseldi (${h1.rsi.toFixed(1)} → ${h2.rsi.toFixed(1)}); düşüş trendi devam riski.`,
+                            desc: `Fiyat alçalan tepe yaparken RSI yükseldi (${h1.rsi.toFixed(1)} → ${h2.rsi.toFixed(1)}); temiz görüş hattıyla düşüş devam riski.`,
                             p1: h1, p2: h2, color: '#f97316'
                         };
-                        signals.push(sig);
-                        divConnectors.push(sig);
+                        break;
                     }
                 }
+            }
+            if (bearDivFound) {
+                signals.push(bearDivFound);
+                divConnectors.push(bearDivFound);
             }
 
             // RSI Failure Swing kontrolü (son 25 bar)
@@ -3031,7 +3169,7 @@
                     ? 'Veri Yok'
                     : (pattern.volContractionPct >= 0 ? `%${pattern.volContractionPct}` : `+%${Math.abs(pattern.volContractionPct)}`);
                 $('patternMetricsLine').textContent =
-                    `Kalite: %${pattern.qualityScore} • Örtüşme: %${pattern.overlapPct} • Temas: Üst ${pattern.resTouches} / Alt ${pattern.supTouches} • İhlal: ${pattern.violations} • Hacim Daralması: ${volTxt}`;
+                    `Kalite: %${pattern.qualityScore} • Örtüşme: %${pattern.overlapPct} • Temas: Üst ${pattern.resTouches} / Alt ${pattern.supTouches} • İhlal: G${pattern.bodyViolations ?? 0}/F${pattern.wickViolations ?? 0} • Hacim Daralması: ${volTxt}`;
                 patReject.classList.add('hidden');
                 $('patResPrice').textContent = formatPrice(pattern.currRes);
                 $('patSupPrice').textContent = formatPrice(pattern.currSup);
