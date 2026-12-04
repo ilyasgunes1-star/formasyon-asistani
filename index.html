@@ -1278,6 +1278,18 @@
                 };
                 add(LOCAL_CATALOG, 4);
                 add(state.binanceCatalog, 2);
+                add(yahooItems || [], 1);
+                return Array.from(map.values()).sort((a, b) => b._s - a._s).slice(0, 14);
+            }
+
+            function renderAc(loading, footer) {
+                const dd = $('acDropdown'), list = $('acList'), ftr = $('acFooter'), bar = $('acLoadingBar');
+                if (!dd || !list || !ftr || !bar) return;
+                bar.classList.toggle('hidden', !loading);
+                if (!state.acResults.length && !loading && !footer) {
+                    dd.classList.add('hidden');
+                    return;
+                }
                 list.innerHTML = state.acResults.map((it, i) => {
                     const isFav = isFavorite(it.symbol);
                     return `
@@ -2733,7 +2745,21 @@
                     updateWorkerBadge();
                     renderFavoritesBar();
                     updateCurrentFavButtons();
-                    $('chartErrorOverlay').classList.remove('hidden');
+
+                    const savedScale = localStorage.getItem(STORAGE_SCALE_KEY);
+                    if (savedScale === 'lin' || savedScale === 'log') setScaleMode(savedScale);
+
+                    await loadLightweightChartsLib();
+                    initCharts();
+                    loadBinanceCatalog();
+                    await loadMarketData(state.symbol, state.timeframe);
+                } catch (err) {
+                    const loader = $('chartLoaderOverlay');
+                    if (loader) loader.classList.add('hidden');
+                    const errTitle = $('chartErrorTitle'), errMsg = $('chartErrorMsg'), errBox = $('chartErrorOverlay');
+                    if (errTitle) errTitle.textContent = 'Başlatma Hatası';
+                    if (errMsg) errMsg.textContent = (err && err.message) || String(err);
+                    if (errBox) errBox.classList.remove('hidden');
                 }
             }
 
